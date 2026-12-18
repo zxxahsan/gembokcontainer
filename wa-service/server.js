@@ -352,6 +352,21 @@ app.get('/health', (req, res) => {
     });
 });
 
+app.get('/qr-png', async (req, res) => {
+    const text = String(req.query.text || '').trim();
+    if (!text || text.length > 2048) {
+        return res.status(400).json({ success: false, message: 'Parameter text tidak valid.' });
+    }
+    try {
+        const buffer = await QRCode.toBuffer(text, { width: 320, margin: 2 });
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(buffer);
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
 app.get('/status', (req, res) => {
     const autostart = req.query.autostart === '1' || req.query.autostart === 'true';
     if (autostart && !waState.connected && !isConnecting && waState.status === 'disconnected' && !manualStop) {

@@ -128,6 +128,15 @@ function getPaymentGateways() {
             'description' => 'Payment gateway populer Indonesia',
             'features' => ['QRIS', 'Virtual Account', 'VA'],
             'supported_channels' => ['QRIS', 'VA', 'Bank Transfer']
+        ],
+        [
+            'id' => 'qris',
+            'name' => 'QRIS (Statis / Dinamis)',
+            'icon' => 'fa-qrcode',
+            'color' => '#00ff88',
+            'description' => 'Pembayaran QRIS langsung tanpa biaya gateway pihak ketiga',
+            'features' => ['QRIS Statis', 'QRIS Dinamis EMVCo', 'Upload Bukti'],
+            'supported_channels' => ['QRIS']
         ]
     ];
 }

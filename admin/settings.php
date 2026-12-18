@@ -4,6 +4,7 @@
  */
 
 require_once '../includes/auth.php';
+require_once '../includes/qris.php';
 requireAdminLogin();
 
 $pageTitle = 'Settings';
@@ -93,16 +94,66 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 break;
                 
             case 'save_integrations':
+                $qrisPayload = preg_replace('/[\r\n]+/', '', trim((string)($_POST['qris_payload'] ?? '')));
+                if ($qrisPayload !== '' && parseEmvQrisTlv($qrisPayload) === null) {
+                    setFlash('error', 'Format Kode String QRIS tidak valid (harus format EMVCo standar, diawali 000201...).');
+                    redirect('settings.php');
+                }
+
+                $qrisImagePath = getSetting('QRIS_IMAGE', '');
+                if (isset($_POST['remove_qris_image']) && $_POST['remove_qris_image'] === '1') {
+                    if ($qrisImagePath !== '' && file_exists('../' . ltrim($qrisImagePath, '/'))) {
+                        @unlink('../' . ltrim($qrisImagePath, '/'));
+                    }
+                    $qrisImagePath = '';
+                }
+
+                if (isset($_FILES['qris_image']) && $_FILES['qris_image']['error'] === UPLOAD_ERR_OK) {
+                    $file = $_FILES['qris_image'];
+                    $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+                    $allowedExt = ['jpg', 'jpeg', 'png', 'webp'];
+                    if (!in_array($ext, $allowedExt, true)) {
+                        setFlash('error', 'Format gambar QRIS harus JPG, PNG, atau WEBP.');
+                        redirect('settings.php');
+                    }
+                    if ($file['size'] > 5 * 1024 * 1024) {
+                        setFlash('error', 'Ukuran gambar QRIS maksimal 5MB.');
+                        redirect('settings.php');
+                    }
+                    $qrisDir = '../uploads/qris/';
+                    if (!is_dir($qrisDir)) {
+                        mkdir($qrisDir, 0755, true);
+                    }
+                    $newFileName = 'qris_' . time() . '.' . $ext;
+                    if (move_uploaded_file($file['tmp_name'], $qrisDir . $newFileName)) {
+                        if ($qrisImagePath !== '' && file_exists('../' . ltrim($qrisImagePath, '/'))) {
+                            @unlink('../' . ltrim($qrisImagePath, '/'));
+                        }
+                        $qrisImagePath = 'uploads/qris/' . $newFileName;
+                    } else {
+                        setFlash('error', 'Gagal mengupload gambar QRIS.');
+                        redirect('settings.php');
+                    }
+                }
+
                 $integrationSettings = [
                     'TRIPAY_API_KEY' => sanitize($_POST['tripay_api_key']),
                     'TRIPAY_PRIVATE_KEY' => sanitize($_POST['tripay_private_key']),
                     'TRIPAY_MERCHANT_CODE' => sanitize($_POST['tripay_merchant_code']),
                     'TELEGRAM_BOT_TOKEN' => sanitize($_POST['telegram_token']),
                     'CRON_TOKEN' => sanitize($_POST['cron_token']),
+                    // QRIS Gateway Settings
+                    'QRIS_MERCHANT_NAME' => trim((string)($_POST['qris_merchant_name'] ?? '')),
+                    'QRIS_PAYLOAD' => $qrisPayload,
+                    'QRIS_FEE' => (string)max(0, (int)($_POST['qris_fee'] ?? 0)),
+                    'QRIS_INSTRUCTIONS' => trim((string)($_POST['qris_instructions'] ?? '')),
+                    'QRIS_IMAGE' => $qrisImagePath,
                     // Payment Toggles
                     'ENABLE_TRIPAY_CUSTOMER' => isset($_POST['enable_tripay_customer']) ? '1' : '0',
+                    'ENABLE_QRIS_CUSTOMER' => isset($_POST['enable_qris_customer']) ? '1' : '0',
                     'ENABLE_MANUAL_CUSTOMER' => isset($_POST['enable_manual_customer']) ? '1' : '0',
                     'ENABLE_TRIPAY_SALES' => isset($_POST['enable_tripay_sales']) ? '1' : '0',
+                    'ENABLE_QRIS_SALES' => isset($_POST['enable_qris_sales']) ? '1' : '0',
                     'ENABLE_MANUAL_SALES' => isset($_POST['enable_manual_sales']) ? '1' : '0',
                     'TRIPAY_SANDBOX' => isset($_POST['tripay_sandbox']) ? '1' : '0',
                     'MANUAL_PAYMENT_INFO' => sanitize($_POST['manual_payment_info'])
@@ -363,7 +414,7 @@ ob_start();
         <h3 class="card-title"><i class="fas fa-plug"></i> Integrasi & API</h3>
     </div>
     
-    <form method="POST">
+    <form method="POST" enctype="multipart/form-data">
         <input type="hidden" name="action" value="save_integrations">
         <input type="hidden" name="csrf_token" value="<?php echo generateCsrfToken(); ?>">
         
@@ -406,6 +457,56 @@ ob_start();
         </div>
 
         <hr style="border-color: var(--border-color); margin: 30px 0;">
+        <h4 style="margin-bottom: 15px; color: var(--neon-green); opacity: 0.95;"><i class="fas fa-qrcode"></i> Payment Gateway QRIS (Statis / Dinamis)</h4>
+        <div style="background: rgba(0, 255, 136, 0.04); border: 1px solid rgba(0, 255, 136, 0.18); padding: 18px; border-radius: 12px; margin-bottom: 20px;">
+            <p style="font-size: 0.88rem; color: var(--text-secondary); margin: 0;">
+                Gunakan QRIS pribadi/merchant Anda sendiri (tanpa gateway berbayar). Anda bisa memasukkan <strong>String QRIS EMVCo</strong> agar nominal tagihan otomatis masuk ke QRIS (QRIS Dinamis), dan/atau mengupload <strong>Gambar QRIS</strong>.
+            </p>
+        </div>
+
+        <div class="settings-grid">
+            <div class="settings-item">
+                <label class="form-label">Nama Merchant / Label QRIS</label>
+                <input type="text" name="qris_merchant_name" class="form-control" value="<?php echo htmlspecialchars($settings['QRIS_MERCHANT_NAME'] ?? ($settings['app_name'] ?? 'GEMBOK')); ?>" placeholder="Contoh: ALIJAYA NET">
+            </div>
+
+            <div class="settings-item">
+                <label class="form-label">Biaya Admin QRIS (Rp)</label>
+                <input type="number" name="qris_fee" min="0" class="form-control" value="<?php echo htmlspecialchars($settings['QRIS_FEE'] ?? '0'); ?>" placeholder="0">
+                <small style="color: var(--text-muted); margin-top: 5px;">Isi 0 jika tanpa biaya tambahan.</small>
+            </div>
+
+            <div class="settings-item full-width">
+                <label class="form-label">Kode String QRIS (Opsional - Otomatis Jadi QRIS Dinamis)</label>
+                <textarea name="qris_payload" class="form-control" rows="3" placeholder="Paste string QRIS statis (contoh: 00020101021126...)" style="font-family: monospace; font-size: 0.85rem;"><?php echo htmlspecialchars($settings['QRIS_PAYLOAD'] ?? ''); ?></textarea>
+                <small style="color: var(--text-muted); margin-top: 5px;">Jika diisi, sistem otomatis menyesuaikan nominal tagihan pelanggan/sales pada QR code (standar EMVCo CRC16).</small>
+            </div>
+
+            <div class="settings-item">
+                <label class="form-label">Upload Gambar QRIS Statis (Opsional)</label>
+                <input type="file" name="qris_image" class="form-control" accept="image/png,image/jpeg,image/webp">
+                <small style="color: var(--text-muted); margin-top: 5px;">Format JPG/PNG/WEBP (Maks. 5MB). Dipakai jika Kode String QRIS kosong atau sebagai cadangan.</small>
+                <?php if (!empty($settings['QRIS_IMAGE']) && file_exists('../' . ltrim($settings['QRIS_IMAGE'], '/'))): ?>
+                    <div style="margin-top: 12px; display: flex; align-items: center; gap: 15px; background: rgba(255,255,255,0.03); padding: 10px; border-radius: 10px; border: 1px solid var(--border-color);">
+                        <img src="../<?php echo htmlspecialchars($settings['QRIS_IMAGE']); ?>?v=<?php echo time(); ?>" alt="QRIS Merchant" style="width: 84px; height: 84px; object-fit: contain; background: #fff; padding: 4px; border-radius: 8px;">
+                        <div>
+                            <div style="font-size: 0.82rem; color: var(--neon-green); font-weight: 600; margin-bottom: 6px;">Gambar QRIS tersimpan</div>
+                            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 0.82rem; color: var(--neon-red);">
+                                <input type="checkbox" name="remove_qris_image" value="1">
+                                Hapus gambar QRIS ini
+                            </label>
+                        </div>
+                    </div>
+                <?php endif; ?>
+            </div>
+
+            <div class="settings-item">
+                <label class="form-label">Instruksi Pembayaran QRIS</label>
+                <textarea name="qris_instructions" class="form-control" rows="3" placeholder="Scan QRIS di atas menggunakan GoPay, DANA, OVO, ShopeePay, atau Mobile Banking, lalu upload bukti pembayaran."><?php echo htmlspecialchars($settings['QRIS_INSTRUCTIONS'] ?? ''); ?></textarea>
+            </div>
+        </div>
+
+        <hr style="border-color: var(--border-color); margin: 30px 0;">
         <h4 style="margin-bottom: 15px; color: var(--neon-cyan); opacity: 0.9;">Fitur Metode Pembayaran</h4>
         <div class="settings-grid">
             <div class="settings-item" style="background: rgba(255,255,255,0.03); padding: 18px; border-radius: 12px; border: 1px solid var(--border-color);">
@@ -414,6 +515,10 @@ ob_start();
                     <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
                         <input type="checkbox" name="enable_tripay_customer" value="1" <?php echo (getSetting('ENABLE_TRIPAY_CUSTOMER', '1') === '1') ? 'checked' : ''; ?>>
                         Tripay (Otomatis)
+                    </label>
+                    <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
+                        <input type="checkbox" name="enable_qris_customer" value="1" <?php echo (getSetting('ENABLE_QRIS_CUSTOMER', '0') === '1') ? 'checked' : ''; ?>>
+                        QRIS (Scan QR &amp; Upload Bukti)
                     </label>
                     <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
                         <input type="checkbox" name="enable_manual_customer" value="1" <?php echo (getSetting('ENABLE_MANUAL_CUSTOMER', '1') === '1') ? 'checked' : ''; ?>>
@@ -427,6 +532,10 @@ ob_start();
                     <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
                         <input type="checkbox" name="enable_tripay_sales" value="1" <?php echo (getSetting('ENABLE_TRIPAY_SALES', '1') === '1') ? 'checked' : ''; ?>>
                         Tripay (Otomatis)
+                    </label>
+                    <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
+                        <input type="checkbox" name="enable_qris_sales" value="1" <?php echo (getSetting('ENABLE_QRIS_SALES', '0') === '1') ? 'checked' : ''; ?>>
+                        QRIS (Scan QR &amp; Upload Bukti)
                     </label>
                     <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
                         <input type="checkbox" name="enable_manual_sales" value="1" <?php echo (getSetting('ENABLE_MANUAL_SALES', '1') === '1') ? 'checked' : ''; ?>>

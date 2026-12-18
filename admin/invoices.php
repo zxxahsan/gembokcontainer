@@ -512,7 +512,7 @@ ob_start();
                         <?php elseif ($inv['status'] === 'cancelled'): ?>
                             <span class="badge badge-secondary">Batal</span>
                         <?php elseif ($inv['status'] === 'pending'): ?>
-                            <span class="badge badge-warning" style="background: rgba(255,165,0,0.2); color: #ffa500; border: 1px solid #ffa500;">Pending Approval</span><br>
+                            <span class="badge badge-warning" style="background: rgba(255,165,0,0.2); color: #ffa500; border: 1px solid #ffa500;">Pending Approval (<?php echo strtoupper(htmlspecialchars($inv['payment_method'] ?: 'Manual')); ?>)</span><br>
                             <?php if ($inv['payment_proof']): ?>
                                 <button type="button" class="btn btn-secondary btn-sm" style="margin-top: 5px; padding: 2px 8px; font-size: 0.75rem;" 
                                     onclick="viewProof('<?php echo '../uploads/' . $inv['payment_proof']; ?>')">

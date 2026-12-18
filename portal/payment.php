@@ -4,6 +4,7 @@
  */
 
 require_once '../includes/auth.php';
+require_once '../includes/qris.php';
 requireCustomerLogin();
 
 $pageTitle = 'Pembayaran';
@@ -34,9 +35,13 @@ if (!$invoice) {
 
 // Gateway Settings
 $gatewayEnabled = getSetting('ENABLE_TRIPAY_CUSTOMER', '1') === '1';
+$qrisConfig = getQrisConfig();
+$qrisEnabled = $qrisConfig['enable_customer'] && isQrisConfigured();
 $manualEnabled = getSetting('ENABLE_MANUAL_CUSTOMER', '1') === '1';
 $bankInfo = getSetting('MANUAL_PAYMENT_INFO', '');
 $defaultGateway = 'tripay';
+$qrisTotalAmount = (float)$invoice['amount'] + $qrisConfig['fee'];
+$qrisDynamicPayload = $qrisConfig['payload'] !== '' ? generateDynamicQris($qrisConfig['payload'], $qrisTotalAmount) : '';
 
 require_once '../includes/payment.php';
 
@@ -55,9 +60,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     
     $paymentType = $_POST['payment_type'] ?? '';
     
-    if ($paymentType === 'manual' && $manualEnabled) {
+    if (($paymentType === 'manual' && $manualEnabled) || ($paymentType === 'qris' && $qrisEnabled)) {
         if (!isset($_FILES['payment_proof']) || $_FILES['payment_proof']['error'] !== UPLOAD_ERR_OK) {
-            setFlash('error', 'Silakan upload bukti transfer yang valid.');
+            setFlash('error', 'Silakan upload bukti pembayaran yang valid.');
         } else {
             $file = $_FILES['payment_proof'];
             $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
@@ -69,12 +74,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $uploadDir = '../uploads/receipts/';
                 if (!is_dir($uploadDir)) mkdir($uploadDir, 0755, true);
                 
-                $filename = 'inv_' . $invoiceId . '_' . time() . '.' . $ext;
+                $prefix = $paymentType === 'qris' ? 'qris_' : 'inv_';
+                $filename = $prefix . $invoiceId . '_' . time() . '.' . $ext;
                 $uploadPath = $uploadDir . $filename;
                 
                 if (compressImage($file['tmp_name'], $uploadPath, 60)) {
                     update('invoices', [
-                        'payment_method' => 'manual',
+                        'payment_method' => $paymentType === 'qris' ? 'qris' : 'manual',
                         'payment_proof' => 'receipts/' . $filename,
                         'status' => 'pending'
                     ], 'id = ?', [$invoiceId]);
@@ -84,13 +90,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     // Notify Admin via WA
                     try {
                         require_once '../includes/whatsapp.php';
-                        $adminWa = getSetting('WHATSAPP_ADMIN_PHONE');
+                        $adminWa = getSetting('WHATSAPP_ADMIN_NUMBER') ?: getSetting('WHATSAPP_ADMIN_PHONE');
                         if ($adminWa) {
-                            $msg = "🏦 *Konfirmasi Pembayaran Manual*\n\n";
+                            $methodLabel = $paymentType === 'qris' ? 'QRIS' : 'Transfer Manual';
+                            $msg = "🏦 *Konfirmasi Pembayaran {$methodLabel}*\n\n";
                             $msg .= "Pelanggan: {$invoice['customer_name']}\n";
                             $msg .= "Invoice: {$invoice['invoice_number']}\n";
-                            $msg .= "Nominal: " . formatCurrency($invoice['amount']) . "\n\n";
-                            $msg .= "Bukti transfer telah diupload. Silakan cek dashboard admin untuk proses Approve.";
+                            $msg .= "Nominal: " . formatCurrency($paymentType === 'qris' ? $qrisTotalAmount : $invoice['amount']) . "\n\n";
+                            $msg .= "Bukti pembayaran telah diupload. Silakan cek dashboard admin untuk proses Approve.";
                             sendWhatsAppMessage($adminWa, $msg);
                         }
                     } catch (\Exception $e) {}
@@ -162,19 +169,27 @@ ob_start();
             </div>
         <?php else: ?>
         
-            <?php if (!$gatewayEnabled && !$manualEnabled): ?>
+            <?php if (!$gatewayEnabled && !$qrisEnabled && !$manualEnabled): ?>
                 <div class="alert alert-error">Metode pembayaran belum diaktifkan oleh admin.</div>
-            <?php else: ?>
+            <?php else:
+                $defaultTab = $gatewayEnabled ? 'gateway' : ($qrisEnabled ? 'qris' : 'manual');
+            ?>
                 <!-- Tabs Control -->
-                <div style="display: flex; gap: 10px; margin-bottom: 25px;">
+                <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 25px;">
                     <?php if ($gatewayEnabled): ?>
-                    <button class="btn tab-btn <?php echo $gatewayEnabled ? 'active-tab' : ''; ?>" onclick="switchTab('gateway')" id="btnTabGateway" type="button" style="flex:1;">
+                    <button class="btn tab-btn <?php echo $defaultTab === 'gateway' ? 'active-tab' : ''; ?>" onclick="switchTab('gateway')" id="btnTabGateway" type="button" style="flex:1; min-width: 150px;">
                         <i class="fas fa-bolt"></i> Bayar Otomatis (Instant)
+                    </button>
+                    <?php endif; ?>
+
+                    <?php if ($qrisEnabled): ?>
+                    <button class="btn tab-btn <?php echo $defaultTab === 'qris' ? 'active-tab' : ''; ?>" onclick="switchTab('qris')" id="btnTabQris" type="button" style="flex:1; min-width: 150px;">
+                        <i class="fas fa-qrcode"></i> Bayar via QRIS
                     </button>
                     <?php endif; ?>
                     
                     <?php if ($manualEnabled): ?>
-                    <button class="btn tab-btn <?php echo (!$gatewayEnabled && $manualEnabled) ? 'active-tab' : ''; ?>" onclick="switchTab('manual')" id="btnTabManual" type="button" style="flex:1;">
+                    <button class="btn tab-btn <?php echo $defaultTab === 'manual' ? 'active-tab' : ''; ?>" onclick="switchTab('manual')" id="btnTabManual" type="button" style="flex:1; min-width: 150px;">
                         <i class="fas fa-university"></i> Transfer Manual
                     </button>
                     <?php endif; ?>
@@ -182,7 +197,7 @@ ob_start();
 
                 <!-- Gateway Form -->
                 <?php if ($gatewayEnabled): ?>
-                <div id="tabGateway" style="display: <?php echo $gatewayEnabled ? 'block' : 'none'; ?>;">
+                <div id="tabGateway" style="display: <?php echo $defaultTab === 'gateway' ? 'block' : 'none'; ?>;">
                     <form method="POST" onsubmit="return confirm('Apakah Anda yakin ingin melanjutkan pembayaran otomatis?');">
                         <input type="hidden" name="csrf_token" value="<?php echo generateCsrfToken(); ?>">
                         <input type="hidden" name="payment_type" value="gateway">
@@ -236,9 +251,55 @@ ob_start();
                 </div>
                 <?php endif; ?>
 
+                <!-- QRIS Form -->
+                <?php if ($qrisEnabled): ?>
+                <div id="tabQris" style="display: <?php echo $defaultTab === 'qris' ? 'block' : 'none'; ?>;">
+                    <form method="POST" enctype="multipart/form-data" onsubmit="return confirm('Apakah bukti pembayaran QRIS yang Anda pilih sudah benar?');">
+                        <input type="hidden" name="csrf_token" value="<?php echo generateCsrfToken(); ?>">
+                        <input type="hidden" name="payment_type" value="qris">
+
+                        <div style="background: rgba(0, 255, 136, 0.05); padding: 20px; border-radius: 12px; border: 1px dashed var(--neon-green); margin-bottom: 20px; text-align: center;">
+                            <h4 style="color: var(--neon-green); margin-bottom: 6px;"><i class="fas fa-qrcode"></i> Pembayaran QRIS</h4>
+                            <div style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 12px;">
+                                Merchant: <strong><?php echo htmlspecialchars($qrisConfig['merchant_name']); ?></strong>
+                            </div>
+
+                            <div style="display: inline-block; background: #ffffff; padding: 14px; border-radius: 12px; margin-bottom: 14px;">
+                                <?php if ($qrisDynamicPayload !== ''): ?>
+                                    <img id="qrisRenderImg" src="../api/qris_render.php?invoice_id=<?php echo (int)$invoiceId; ?>&t=<?php echo time(); ?>" alt="QRIS Pembayaran" style="width: 230px; height: 230px; display: block; margin: 0 auto;" onerror="fallbackQrisJs()">
+                                    <div id="qrisJsFallback" style="display: none;"></div>
+                                <?php elseif ($qrisConfig['image'] !== ''): ?>
+                                    <img src="../<?php echo htmlspecialchars($qrisConfig['image']); ?>" alt="QRIS Pembayaran" style="width: 230px; height: 230px; object-fit: contain; display: block; margin: 0 auto;">
+                                <?php endif; ?>
+                            </div>
+
+                            <div style="margin-bottom: 10px;">
+                                <div style="font-size: 0.85rem; color: var(--text-secondary);">Total Pembayaran<?php echo $qrisConfig['fee'] > 0 ? ' (termasuk biaya admin ' . formatCurrency($qrisConfig['fee']) . ')' : ''; ?>:</div>
+                                <div style="font-size: 1.4rem; font-weight: 800; color: var(--neon-cyan);"><?php echo formatCurrency($qrisTotalAmount); ?></div>
+                            </div>
+
+                            <p style="color: var(--text-secondary); font-size: 0.85rem; margin: 0;">
+                                <?php echo nl2br(htmlspecialchars($qrisConfig['instructions'])); ?>
+                            </p>
+                        </div>
+
+                        <div class="form-group" style="margin-top: 15px;">
+                            <label class="form-label" style="font-weight: bold; color: var(--neon-green);"><i class="fas fa-upload"></i> Upload Bukti Pembayaran QRIS (Wajib)</label>
+                            <input type="file" name="payment_proof" accept="image/*,.pdf" required
+                                style="width: 100%; padding: 12px; background: rgba(0,0,0,0.2); border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-primary); cursor: pointer;">
+                            <small style="color: var(--text-muted); display:block; margin-top:5px;">Screenshot bukti transfer / pembayaran QRIS berhasil. Format JPG/PNG/PDF max 5MB.</small>
+                        </div>
+
+                        <button type="submit" class="btn" style="width: 100%; background: linear-gradient(135deg, #10b981, #059669);">
+                            <i class="fas fa-paper-plane"></i> Kirim Bukti Pembayaran QRIS
+                        </button>
+                    </form>
+                </div>
+                <?php endif; ?>
+
                 <!-- Manual Form -->
                 <?php if ($manualEnabled): ?>
-                <div id="tabManual" style="display: <?php echo (!$gatewayEnabled && $manualEnabled) ? 'block' : 'none'; ?>;">
+                <div id="tabManual" style="display: <?php echo $defaultTab === 'manual' ? 'block' : 'none'; ?>;">
                     <form method="POST" enctype="multipart/form-data" onsubmit="return confirm('Apakah bukti transfer yang Anda pilih sudah benar?');">
                         <input type="hidden" name="csrf_token" value="<?php echo generateCsrfToken(); ?>">
                         <input type="hidden" name="payment_type" value="manual">
@@ -309,6 +370,23 @@ ob_start();
 </style>
 
 <script>
+function fallbackQrisJs() {
+    const img = document.getElementById('qrisRenderImg');
+    const box = document.getElementById('qrisJsFallback');
+    if (!img || !box) return;
+    img.style.display = 'none';
+    box.style.display = 'block';
+    const payload = <?php echo json_encode($qrisDynamicPayload); ?>;
+    if (!payload) return;
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
+    s.onload = function() {
+        box.innerHTML = '';
+        new QRCode(box, { text: payload, width: 220, height: 220 });
+    };
+    document.head.appendChild(s);
+}
+
 function selectPaymentMethod(el, methodCode) {
     document.querySelectorAll('input[name="payment_method"]').forEach(input => { input.checked = false; });
     document.getElementById('method_' + methodCode).checked = true;
@@ -318,15 +396,20 @@ function selectPaymentMethod(el, methodCode) {
 
 function switchTab(tabName) {
     if(document.getElementById('tabGateway')) document.getElementById('tabGateway').style.display = 'none';
+    if(document.getElementById('tabQris')) document.getElementById('tabQris').style.display = 'none';
     if(document.getElementById('tabManual')) document.getElementById('tabManual').style.display = 'none';
     
     if(document.getElementById('btnTabGateway')) document.getElementById('btnTabGateway').classList.remove('active-tab');
+    if(document.getElementById('btnTabQris')) document.getElementById('btnTabQris').classList.remove('active-tab');
     if(document.getElementById('btnTabManual')) document.getElementById('btnTabManual').classList.remove('active-tab');
     
-    if(tabName === 'gateway') {
+    if(tabName === 'gateway' && document.getElementById('tabGateway')) {
         document.getElementById('tabGateway').style.display = 'block';
         document.getElementById('btnTabGateway').classList.add('active-tab');
-    } else {
+    } else if(tabName === 'qris' && document.getElementById('tabQris')) {
+        document.getElementById('tabQris').style.display = 'block';
+        document.getElementById('btnTabQris').classList.add('active-tab');
+    } else if(document.getElementById('tabManual')) {
         document.getElementById('tabManual').style.display = 'block';
         document.getElementById('btnTabManual').classList.add('active-tab');
     }

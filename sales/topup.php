@@ -4,6 +4,7 @@
  */
 
 require_once '../includes/auth.php';
+require_once '../includes/qris.php';
 requireSalesLogin();
 
 $pageTitle = 'Topup Saldo';
@@ -11,6 +12,8 @@ $salesId = $_SESSION['sales']['id'];
 
 // Get individual settings
 $enableTripay = getSetting('ENABLE_TRIPAY_SALES', '1') === '1';
+$qrisConfig = getQrisConfig();
+$enableQris = $qrisConfig['enable_sales'] && isQrisConfigured();
 $enableManual = getSetting('ENABLE_MANUAL_SALES', '1') === '1';
 $manualInfo = getSetting('MANUAL_PAYMENT_INFO', '');
 require_once '../includes/payment.php';
@@ -35,6 +38,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             setFlash('error', 'Minimal topup adalah Rp 50.000');
         } elseif ($method === 'tripay' && !$enableTripay) {
             setFlash('error', 'Metode Tripay sedang tidak tersedia');
+        } elseif ($method === 'qris' && !$enableQris) {
+            setFlash('error', 'Metode QRIS sedang tidak tersedia');
         } elseif ($method === 'manual' && !$enableManual) {
             setFlash('error', 'Metode Manual sedang tidak tersedia');
         } else {
@@ -70,6 +75,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     } else {
                         setFlash('error', 'Gagal membuat link pembayaran: ' . $res['message']);
                     }
+                } elseif ($method === 'qris') {
+                    setFlash('success', 'Permintaan topup QRIS berhasil dibuat. Silakan scan QRIS lalu upload bukti pembayaran di riwayat topup.');
                 } else {
                     setFlash('success', 'Permintaan topup manual berhasil dibuat. Silakan upload bukti transfer.');
                 }
@@ -148,16 +155,18 @@ $sales = getSalesUser($salesId);
                 <h3 class="card-title"><i class="fas fa-plus-circle"></i> Buat Permintaan Topup</h3>
             </div>
             
-            <?php if (!$enableTripay && !$enableManual): ?>
+            <?php if (!$enableTripay && !$enableQris && !$enableManual): ?>
                 <div class="alert alert-error">
                     <i class="fas fa-exclamation-triangle"></i>
                     Maaf, layanan topup sedang dinonaktifkan oleh Admin.
                 </div>
-            <?php else: ?>
+            <?php else:
+                $defaultSalesMethod = $enableTripay ? 'tripay' : ($enableQris ? 'qris' : 'manual');
+            ?>
                 <form method="POST" id="topupForm">
                     <div class="form-group">
                         <label class="form-label">Nominal Topup (IDR)</label>
-                        <input type="number" name="amount" class="form-control" placeholder="Contoh: 100000" min="50000" required style="font-size: 1.2rem; font-weight: 700; height: 50px;">
+                        <input type="number" name="amount" id="topupAmountInput" class="form-control" placeholder="Contoh: 100000" min="50000" required style="font-size: 1.2rem; font-weight: 700; height: 50px;" oninput="updateSalesQrisPreview()">
                         <small style="color: var(--text-muted);">Minimal pengisian Rp 50.000</small>
                     </div>
                     
@@ -167,7 +176,7 @@ $sales = getSalesUser($salesId);
                             
                             <?php if ($enableTripay): ?>
                             <div class="selection-card" onclick="selectPaymentGroup('tripay')" id="card-tripay" style="border: 1px solid var(--border-color); border-radius: 12px; padding: 15px; text-align: center; cursor: pointer; transition: all 0.3s; background: var(--bg-input);">
-                                <input type="radio" name="method" value="tripay" id="radio-tripay" style="display: none;" <?php echo $enableTripay ? 'checked' : ''; ?>>
+                                <input type="radio" name="method" value="tripay" id="radio-tripay" style="display: none;" <?php echo $defaultSalesMethod === 'tripay' ? 'checked' : ''; ?>>
                                 <div style="font-size: 1.5rem; color: var(--neon-cyan); margin-bottom: 8px;">
                                     <i class="fas fa-bolt"></i>
                                 </div>
@@ -176,9 +185,38 @@ $sales = getSalesUser($salesId);
                             </div>
                             <?php endif; ?>
 
-                            <?php if ($enableManual): ?>
+                            <?php if ($enableQris): ?>
+                            <div class="selection-card" onclick="selectPaymentGroup('qris')" id="card-qris" style="border: 1px solid var(--border-color); border-radius: 12px; padding: 15px; text-align: center; cursor: pointer; transition: all 0.3s; background: var(--bg-input);">
+                                <input type="radio" name="method" value="qris" id="radio-qris" style="display: none;" <?php echo $defaultSalesMethod === 'qris' ? 'checked' : ''; ?>>
+                                <div style="font-size: 1.5rem; color: var(--neon-green); margin-bottom: 8px;">
+                                    <i class="fas fa-qrcode"></i>
+                                </div>
+                                <div style="font-weight: 600; font-size: 0.9rem;">QRIS</div>
+                                <small style="font-size: 0.65rem; color: var(--text-muted);">Scan QR &amp; Bukti</small>
+                            </div>
+                            <?php endif; ?>
+
+                            <?php if ($enableQris): ?>
+                    <div id="qris-info" style="display: none; background: rgba(0, 255, 136, 0.05); border: 1px solid rgba(0, 255, 136, 0.3); padding: 16px; border-radius: 12px; margin-top: 20px; text-align: center;">
+                        <div style="font-weight: 600; color: var(--neon-green); margin-bottom: 8px; font-size: 0.95rem;">
+                            <i class="fas fa-qrcode"></i> QRIS Merchant: <?php echo htmlspecialchars($qrisConfig['merchant_name']); ?>
+                        </div>
+                        <div style="display: inline-block; background: #fff; padding: 12px; border-radius: 10px; margin: 8px 0;">
+                            <?php if ($qrisConfig['payload'] !== ''): ?>
+                                <img id="salesQrisImg" src="../api/qris_render.php?amount=50000" alt="QRIS Topup" style="width: 200px; height: 200px; display: block; margin: 0 auto;">
+                            <?php elseif ($qrisConfig['image'] !== ''): ?>
+                                <img src="../<?php echo htmlspecialchars($qrisConfig['image']); ?>" alt="QRIS Topup" style="width: 200px; height: 200px; object-fit: contain; display: block; margin: 0 auto;">
+                            <?php endif; ?>
+                        </div>
+                        <div id="salesQrisAmountNote" style="font-size: 0.85rem; color: var(--neon-cyan); font-weight: 600; margin-top: 6px;"></div>
+                        <div style="margin-top: 8px; font-size: 0.8rem; color: var(--text-secondary);"><?php echo nl2br(htmlspecialchars($qrisConfig['instructions'])); ?></div>
+                        <div style="margin-top: 8px; font-size: 0.75rem; color: var(--text-muted);">* Klik Konfirmasi &amp; Bayar lalu upload bukti pembayaran QRIS pada riwayat di sebelah.</div>
+                    </div>
+                    <?php endif; ?>
+
+                    <?php if ($enableManual): ?>
                             <div class="selection-card" onclick="selectPaymentGroup('manual')" id="card-manual" style="border: 1px solid var(--border-color); border-radius: 12px; padding: 15px; text-align: center; cursor: pointer; transition: all 0.3s; background: var(--bg-input);">
-                                <input type="radio" name="method" value="manual" id="radio-manual" style="display: none;" <?php echo !$enableTripay ? 'checked' : ''; ?>>
+                                <input type="radio" name="method" value="manual" id="radio-manual" style="display: none;" <?php echo $defaultSalesMethod === 'manual' ? 'checked' : ''; ?>>
                                 <div style="font-size: 1.5rem; color: var(--neon-purple); margin-bottom: 8px;">
                                     <i class="fas fa-university"></i>
                                 </div>
@@ -215,6 +253,24 @@ $sales = getSalesUser($salesId);
                         </div>
                     </div>
                     
+                    <?php if ($enableQris): ?>
+                    <div id="qris-info" style="display: none; background: rgba(0, 255, 136, 0.05); border: 1px solid rgba(0, 255, 136, 0.3); padding: 16px; border-radius: 12px; margin-top: 20px; text-align: center;">
+                        <div style="font-weight: 600; color: var(--neon-green); margin-bottom: 8px; font-size: 0.95rem;">
+                            <i class="fas fa-qrcode"></i> QRIS Merchant: <?php echo htmlspecialchars($qrisConfig['merchant_name']); ?>
+                        </div>
+                        <div style="display: inline-block; background: #fff; padding: 12px; border-radius: 10px; margin: 8px 0;">
+                            <?php if ($qrisConfig['payload'] !== ''): ?>
+                                <img id="salesQrisImg" src="../api/qris_render.php?amount=50000" alt="QRIS Topup" style="width: 200px; height: 200px; display: block; margin: 0 auto;">
+                            <?php elseif ($qrisConfig['image'] !== ''): ?>
+                                <img src="../<?php echo htmlspecialchars($qrisConfig['image']); ?>" alt="QRIS Topup" style="width: 200px; height: 200px; object-fit: contain; display: block; margin: 0 auto;">
+                            <?php endif; ?>
+                        </div>
+                        <div id="salesQrisAmountNote" style="font-size: 0.85rem; color: var(--neon-cyan); font-weight: 600; margin-top: 6px;"></div>
+                        <div style="margin-top: 8px; font-size: 0.8rem; color: var(--text-secondary);"><?php echo nl2br(htmlspecialchars($qrisConfig['instructions'])); ?></div>
+                        <div style="margin-top: 8px; font-size: 0.75rem; color: var(--text-muted);">* Klik Konfirmasi &amp; Bayar lalu upload bukti pembayaran QRIS pada riwayat di sebelah.</div>
+                    </div>
+                    <?php endif; ?>
+
                     <?php if ($enableManual): ?>
                     <div id="manual-info" style="display: none; background: rgba(191,0,255,0.05); border: 1px solid rgba(191, 0, 255, 0.3); padding: 15px; border-radius: 12px; margin-top: 20px;">
                         <div style="font-weight: 600; color: var(--neon-purple); margin-bottom: 8px; font-size: 0.9rem;">
@@ -278,7 +334,7 @@ $sales = getSalesUser($salesId);
                                 <?php elseif ($h['status'] === 'pending'): ?>
                                     <div style="display: flex; flex-direction: column; gap: 5px; align-items: start;">
                                         <span class="badge badge-warning"><i class="fas fa-clock"></i> PENDING</span>
-                                        <?php if ($h['payment_method'] === 'manual'): ?>
+                                        <?php if (in_array($h['payment_method'], ['manual', 'qris'], true)): ?>
                                             <?php if (empty($h['payment_proof'])): ?>
                                                 <button onclick="openUploadModal(<?php echo $h['id']; ?>)" class="btn btn-sm btn-info" style="font-size: 0.75rem; padding: 4px 8px;">
                                                     <i class="fas fa-upload"></i> Upload Bukti
@@ -359,6 +415,34 @@ $sales = getSalesUser($salesId);
 </style>
 
 <script>
+const hasDynamicQrisPayload = <?php echo ($enableQris && $qrisConfig['payload'] !== '') ? 'true' : 'false'; ?>;
+const qrisAdminFee = <?php echo (int)$qrisConfig['fee']; ?>;
+let qrisDebounceTimer = null;
+
+function updateSalesQrisPreview() {
+    const amountEl = document.getElementById('topupAmountInput');
+    const noteEl = document.getElementById('salesQrisAmountNote');
+    const imgEl = document.getElementById('salesQrisImg');
+    if (!amountEl) return;
+
+    const rawAmount = parseInt(amountEl.value || '0', 10) || 0;
+    if (noteEl) {
+        if (rawAmount > 0) {
+            const total = rawAmount + qrisAdminFee;
+            noteEl.textContent = 'Total bayar QRIS: Rp ' + total.toLocaleString('id-ID') + (qrisAdminFee > 0 ? ' (termasuk biaya admin Rp ' + qrisAdminFee.toLocaleString('id-ID') + ')' : '');
+        } else {
+            noteEl.textContent = '';
+        }
+    }
+
+    if (hasDynamicQrisPayload && imgEl && rawAmount >= 1000) {
+        clearTimeout(qrisDebounceTimer);
+        qrisDebounceTimer = setTimeout(() => {
+            imgEl.src = '../api/qris_render.php?amount=' + rawAmount + '&t=' + Date.now();
+        }, 350);
+    }
+}
+
 function selectPaymentGroup(group) {
     document.querySelectorAll('input[name="method"]').forEach(input => {
         input.checked = (input.value === group);
@@ -367,19 +451,23 @@ function selectPaymentGroup(group) {
     document.querySelectorAll('.selection-card').forEach(card => {
         card.classList.remove('active');
     });
-    document.getElementById('card-' + group).classList.add('active');
+    const activeCard = document.getElementById('card-' + group);
+    if (activeCard) activeCard.classList.add('active');
     
     const manualInfo = document.getElementById('manual-info');
+    const qrisInfo = document.getElementById('qris-info');
     const tripaySelection = document.getElementById('tripay-selection');
     
-    if (group === 'manual') {
-        if (manualInfo) manualInfo.style.display = 'block';
-        if (tripaySelection) tripaySelection.style.display = 'none';
-        document.querySelectorAll('input[name="tripay_method"]').forEach(input => input.required = false);
-    } else {
-        if (manualInfo) manualInfo.style.display = 'none';
-        if (tripaySelection) tripaySelection.style.display = 'block';
-        document.querySelectorAll('input[name="tripay_method"]').forEach(input => input.required = true);
+    if (manualInfo) manualInfo.style.display = (group === 'manual') ? 'block' : 'none';
+    if (qrisInfo) qrisInfo.style.display = (group === 'qris') ? 'block' : 'none';
+    if (tripaySelection) tripaySelection.style.display = (group === 'tripay') ? 'block' : 'none';
+
+    document.querySelectorAll('input[name="tripay_method"]').forEach(input => {
+        input.required = (group === 'tripay');
+    });
+
+    if (group === 'qris') {
+        updateSalesQrisPreview();
     }
 }
 
