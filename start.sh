@@ -11,7 +11,7 @@ php /var/www/html/cron/daemon.php &
 
 # Jalankan service WhatsApp Lokal (Baileys) di background dengan auto-restart
 if command -v node >/dev/null 2>&1 && [ -d /var/www/html/wa-service/node_modules ]; then
-    echo "[START] Menjalankan Service WhatsApp Lokal (Baileys) di port 3005..."
+    echo "[START] Menjalankan Service WhatsApp Lokal (Baileys) di port 3777..."
     (
         while true; do
             su -s /bin/bash www-data -c "node /var/www/html/wa-service/server.js" >> /var/www/html/logs/wa_service.log 2>&1 || true

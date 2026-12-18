@@ -109,7 +109,7 @@ function getLocalWaServiceUrl() {
     if (!empty($dbUrl)) {
         return rtrim($dbUrl, '/');
     }
-    return 'http://127.0.0.1:3005';
+    return 'http://127.0.0.1:3777';
 }
 
 /**
