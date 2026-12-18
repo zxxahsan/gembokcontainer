@@ -14,10 +14,10 @@ Options -Indexes
     RewriteRule ^\.git - [F,L]
     
     # Block access to private folders
-    RewriteRule ^(includes|logs|cron|hooks|templates|objects|info|refs)/ - [F,L]
+    RewriteRule ^(includes|logs|cron|hooks|templates|objects|info|refs|wa-service)/ - [F,L]
     
     # Block access to sensitive files
-    RewriteRule ^(Dockerfile|config|description|HEAD|manifest\.json|packed-refs|start\.sh|install_cron\.sh|run_cron\.bat)$ - [F,L]
+    RewriteRule ^(Dockerfile|config|description|HEAD|manifest\.json|packed-refs|start\.sh|install_cron\.sh|run_cron\.bat|run_wa\.bat)$ - [F,L]
     
     # Block access to PHP files in includes and webhooks (except valid routing if any)
     # Actually webhooks/tripay.php needs to be accessible

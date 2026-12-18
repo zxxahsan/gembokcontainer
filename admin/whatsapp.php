@@ -11,6 +11,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     try {
         $waSettings = [
             'wa_bot_url' => $_POST['wa_bot_url'] ?? '',
+            'wa_local_url' => $_POST['wa_local_url'] ?? '',
             'WHATSAPP_ADMIN_NUMBER' => $_POST['whatsapp_admin_number'] ?? '',
             'WA_GATEWAY' => $_POST['wa_gateway'] ?? 'fonnte',
             'FONNTE_TOKEN' => $_POST['fonnte_token'] ?? '',
@@ -98,7 +99,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 }
 
 // Fetch Settings
-$stmt = $pdo->query("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('wa_bot_url', 'WHATSAPP_ADMIN_NUMBER', 'WA_GATEWAY', 'FONNTE_TOKEN', 'WABLAS_TOKEN', 'WABLAS_DOMAIN', 'MPWA_TOKEN', 'MPWA_URL', 'wa_reminder_1_days', 'wa_reminder_2_days', 'wa_reminder_3_days')");
+$stmt = $pdo->query("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('wa_bot_url', 'wa_local_url', 'WHATSAPP_ADMIN_NUMBER', 'WA_GATEWAY', 'FONNTE_TOKEN', 'WABLAS_TOKEN', 'WABLAS_DOMAIN', 'MPWA_TOKEN', 'MPWA_URL', 'wa_reminder_1_days', 'wa_reminder_2_days', 'wa_reminder_3_days')");
 $settings = [];
 while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
     $settings[$row['setting_key']] = $row['setting_value'];
@@ -168,12 +169,81 @@ $typeNames = [
             <div class="form-group">
                 <label class="form-label" style="font-weight: bold; color: var(--neon-cyan);">Gateway WhatsApp Aktif</label>
                 <select name="wa_gateway" id="wa_gateway_select" class="form-control" onchange="toggleWaSettings()" style="background: var(--bg-input); border: 1px solid var(--neon-cyan);">
+                    <option value="local" <?php echo ($settings['WA_GATEWAY'] ?? '') === 'local' ? 'selected' : ''; ?>>WhatsApp Lokal (Scan QR - Tanpa Gateway)</option>
                     <option value="fonnte" <?php echo ($settings['WA_GATEWAY'] ?? '') === 'fonnte' ? 'selected' : ''; ?>>Fonnte API</option>
                     <option value="wablas" <?php echo ($settings['WA_GATEWAY'] ?? '') === 'wablas' ? 'selected' : ''; ?>>Wablas</option>
                     <option value="mpwa" <?php echo ($settings['WA_GATEWAY'] ?? '') === 'mpwa' ? 'selected' : ''; ?>>MPWA Official</option>
                     <option value="custom" <?php echo ($settings['WA_GATEWAY'] ?? '') === 'custom' ? 'selected' : ''; ?>>Custom Node.js Gateway</option>
                 </select>
-                <small style="color: var(--text-muted); display: block; margin-top: 5px;">Pilih metode mana yang akan digunakan sistem Gembok saat mengirim notifikasi.</small>
+                <small style="color: var(--text-muted); display: block; margin-top: 5px;">Pilih metode mana yang akan digunakan sistem Gembok saat mengirim notifikasi. Gunakan <strong>WhatsApp Lokal</strong> untuk memakai nomor WA Anda sendiri tanpa biaya gateway.</small>
+            </div>
+
+            <!-- LOCAL WHATSAPP (BAILEYS) SETTINGS -->
+            <div id="cfg_local" class="wa-cfg-box" style="display: none; padding: 18px; border: 1px solid rgba(0, 255, 136, 0.35); background: rgba(0, 255, 136, 0.04); border-radius: 12px; margin-bottom: 18px;">
+                <?php if (($settings['WA_GATEWAY'] ?? '') !== 'local'): ?>
+                <div class="alert alert-warning" style="margin-bottom: 15px; border-radius: 8px;">
+                    <i class="fas fa-info-circle"></i>
+                    <span>Gateway tersimpan saat ini masih <strong><?php echo htmlspecialchars($settings['WA_GATEWAY'] ?: 'fonnte'); ?></strong>. Setelah scan QR, klik <strong>Simpan Penyetelan WhatsApp</strong> di bawah agar sistem memakai WhatsApp Lokal.</span>
+                </div>
+                <?php endif; ?>
+
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px;">
+                    <!-- Status & QR Card -->
+                    <div style="background: var(--bg-input); padding: 16px; border-radius: 10px; border: 1px solid var(--border-color);">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                            <h4 style="margin: 0; color: var(--neon-green);"><i class="fab fa-whatsapp"></i> Koneksi WhatsApp Lokal</h4>
+                            <span id="waLocalBadge" class="badge badge-secondary">Memeriksa...</span>
+                        </div>
+                        <div id="waLocalMeta" style="font-size: 0.88rem; color: var(--text-secondary); margin-bottom: 12px;">
+                            Memuat status koneksi...
+                        </div>
+
+                        <div id="waLocalQrBox" style="display: none; text-align: center; background: #ffffff; padding: 16px; border-radius: 10px; margin-bottom: 14px;">
+                            <img id="waLocalQrImg" src="" alt="WhatsApp QR Code" style="width: 240px; height: 240px; max-width: 100%; display: block; margin: 0 auto;">
+                            <div style="color: #1f2937; font-size: 0.85rem; font-weight: 600; margin-top: 8px;">
+                                Buka WhatsApp di HP &rarr; Perangkat Tertaut &rarr; Tautkan Perangkat
+                            </div>
+                        </div>
+
+                        <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+                            <button type="button" id="btnLocalRefreshQR" class="btn btn-success" onclick="localWaAction('refresh_qr')">
+                                <i class="fas fa-qrcode"></i> Mulai / Perbarui QR
+                            </button>
+                            <button type="button" id="btnLocalLogout" class="btn btn-danger" onclick="localWaLogout()">
+                                <i class="fas fa-unlink"></i> Putuskan &amp; Hapus Sesi
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Test & Group Helper -->
+                    <div style="background: var(--bg-input); padding: 16px; border-radius: 10px; border: 1px solid var(--border-color);">
+                        <h4 style="margin: 0 0 12px 0; color: var(--neon-cyan);"><i class="fas fa-paper-plane"></i> Test Kirim &amp; Daftar Grup</h4>
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label class="form-label">Nomor Tujuan Test</label>
+                            <input type="text" id="waTestPhone" class="form-control" value="<?php echo htmlspecialchars($settings['WHATSAPP_ADMIN_NUMBER'] ?? ''); ?>" placeholder="628xxxxxxxxxx">
+                        </div>
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label class="form-label">Pesan Test (Opsional)</label>
+                            <input type="text" id="waTestMsg" class="form-control" placeholder="Test pesan WhatsApp Lokal GEMBOK">
+                        </div>
+                        <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+                            <button type="button" id="btnLocalTestSend" class="btn btn-primary" onclick="localWaTestSend()">
+                                <i class="fas fa-paper-plane"></i> Kirim Test WA
+                            </button>
+                            <button type="button" id="btnLocalLoadGroups" class="btn btn-info" onclick="localWaLoadGroups()">
+                                <i class="fas fa-users"></i> Muat Grup WA
+                            </button>
+                        </div>
+                        <div id="waLocalActionFeedback" style="font-size: 0.85rem; margin-bottom: 10px;"></div>
+                        <div id="waLocalGroupsContainer" style="max-height: 180px; overflow-y: auto; display: none; border-top: 1px solid var(--border-color); padding-top: 10px;"></div>
+                    </div>
+                </div>
+
+                <div class="form-group" style="margin-top: 14px; margin-bottom: 0;">
+                    <label class="form-label" style="font-size: 0.85rem;">URL Service WhatsApp Lokal (Opsional / Default Internal Container)</label>
+                    <input type="text" name="wa_local_url" class="form-control" value="<?php echo htmlspecialchars($settings['wa_local_url'] ?? ''); ?>" placeholder="http://127.0.0.1:3000">
+                    <small style="color: var(--text-muted); display: block; margin-top: 4px;">Kosongkan untuk memakai engine Baileys bawaan container di <code>http://127.0.0.1:3000</code>. Bot juga otomatis menerima perintah masuk seperti <code>/help</code>, <code>/menu</code>, <code>/check_status</code>.</small>
+                </div>
             </div>
             
             <!-- FONNTE SETTINGS -->
@@ -256,12 +326,202 @@ $typeNames = [
 </div>
 
 <script>
+let waLocalPollTimer = null;
+let lastQrDataUrl = '';
+
 function toggleWaSettings() {
     document.querySelectorAll('.wa-cfg-box').forEach(el => el.style.display = 'none');
     const selected = document.getElementById('wa_gateway_select').value;
     const targetBox = document.getElementById('cfg_' + selected);
-    if(targetBox) targetBox.style.display = 'block';
+    if (targetBox) targetBox.style.display = 'block';
+
+    if (selected === 'local') {
+        fetchLocalWaStatus();
+        if (!waLocalPollTimer) {
+            waLocalPollTimer = setInterval(fetchLocalWaStatus, 3000);
+        }
+    } else if (waLocalPollTimer) {
+        clearInterval(waLocalPollTimer);
+        waLocalPollTimer = null;
+    }
 }
+
+function setWaLocalFeedback(msg, isSuccess = true) {
+    const el = document.getElementById('waLocalActionFeedback');
+    if (!el) return;
+    el.style.color = isSuccess ? 'var(--neon-green)' : 'var(--neon-red)';
+    el.textContent = msg;
+}
+
+function fetchLocalWaStatus() {
+    fetch('../api/whatsapp_local.php?action=status&autostart=1')
+        .then(r => r.json())
+        .then(res => {
+            const badge = document.getElementById('waLocalBadge');
+            const meta = document.getElementById('waLocalMeta');
+            const qrBox = document.getElementById('waLocalQrBox');
+            const qrImg = document.getElementById('waLocalQrImg');
+            if (!badge || !meta || !qrBox || !qrImg) return;
+
+            if (res.service_running === false || res.status === 'service_offline') {
+                badge.className = 'badge badge-danger';
+                badge.textContent = 'Service Offline';
+                meta.innerHTML = `<span style="color: var(--neon-red);">${res.message || 'Service Node.js WhatsApp Lokal belum berjalan.'}</span>`;
+                qrBox.style.display = 'none';
+                lastQrDataUrl = '';
+                return;
+            }
+
+            if (res.connected) {
+                badge.className = 'badge badge-success';
+                badge.textContent = 'Terhubung';
+                const phoneText = res.phoneNumber ? `+${res.phoneNumber}` : 'Terhubung';
+                const nameText = res.pushName ? ` (${res.pushName})` : '';
+                const sinceText = res.connectedSince ? `<br><small style="color: var(--text-muted);">Sejak: ${new Date(res.connectedSince).toLocaleString('id-ID')}</small>` : '';
+                meta.innerHTML = `<strong style="color: var(--neon-green);">${phoneText}${nameText}</strong>${sinceText}`;
+                qrBox.style.display = 'none';
+                lastQrDataUrl = '';
+            } else if (res.qrDataUrl) {
+                badge.className = 'badge badge-warning';
+                badge.textContent = 'Menunggu Scan QR';
+                meta.textContent = 'Silakan scan QR code di bawah menggunakan aplikasi WhatsApp di HP Anda.';
+                if (lastQrDataUrl !== res.qrDataUrl) {
+                    qrImg.src = res.qrDataUrl;
+                    lastQrDataUrl = res.qrDataUrl;
+                }
+                qrBox.style.display = 'block';
+            } else if (res.status === 'connecting') {
+                badge.className = 'badge badge-info';
+                badge.textContent = 'Menghubungkan...';
+                meta.textContent = 'Sedang menyiapkan koneksi WhatsApp lokal dan QR Code...';
+                qrBox.style.display = 'none';
+            } else {
+                badge.className = 'badge badge-secondary';
+                badge.textContent = res.status === 'logged_out' ? 'Logout' : 'Terputus';
+                meta.textContent = res.lastError || 'Belum terhubung. Klik "Mulai / Perbarui QR" untuk menautkan WhatsApp Anda.';
+                qrBox.style.display = 'none';
+                lastQrDataUrl = '';
+            }
+        })
+        .catch(() => {
+            const badge = document.getElementById('waLocalBadge');
+            if (badge) {
+                badge.className = 'badge badge-danger';
+                badge.textContent = 'Gagal Memuat';
+            }
+        });
+}
+
+function localWaAction(action) {
+    setWaLocalFeedback('Memproses permintaan...', true);
+    const body = new URLSearchParams({ action });
+    fetch('../api/whatsapp_local.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body
+    })
+        .then(r => r.json())
+        .then(res => {
+            setWaLocalFeedback(res.message || 'Perintah diproses.', !!res.success);
+            setTimeout(fetchLocalWaStatus, 800);
+        })
+        .catch(err => setWaLocalFeedback('Error: ' + err.message, false));
+}
+
+function localWaLogout() {
+    if (!confirm('Putuskan tautan dan hapus sesi WhatsApp Lokal? Anda harus scan QR ulang setelah ini.')) return;
+    localWaAction('logout');
+}
+
+function localWaTestSend() {
+    const phone = document.getElementById('waTestPhone').value.trim();
+    const message = document.getElementById('waTestMsg').value.trim();
+    if (!phone) {
+        setWaLocalFeedback('Masukkan nomor tujuan test terlebih dahulu.', false);
+        return;
+    }
+    const btn = document.getElementById('btnLocalTestSend');
+    btn.disabled = true;
+    setWaLocalFeedback('Mengirim pesan test...', true);
+
+    const body = new URLSearchParams({ action: 'test_send', phone, message });
+    fetch('../api/whatsapp_local.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body
+    })
+        .then(r => r.json())
+        .then(res => {
+            if (res.success) {
+                setWaLocalFeedback('Pesan test berhasil terkirim!', true);
+            } else {
+                setWaLocalFeedback(res.message || 'Gagal mengirim pesan test.', false);
+            }
+        })
+        .catch(err => setWaLocalFeedback('Error: ' + err.message, false))
+        .finally(() => { btn.disabled = false; });
+}
+
+function localWaLoadGroups() {
+    const container = document.getElementById('waLocalGroupsContainer');
+    const btn = document.getElementById('btnLocalLoadGroups');
+    btn.disabled = true;
+    setWaLocalFeedback('Memuat daftar grup WhatsApp...', true);
+
+    fetch('../api/whatsapp_local.php?action=groups')
+        .then(r => r.json())
+        .then(res => {
+            if (!res.success || !Array.isArray(res.groups)) {
+                setWaLocalFeedback(res.message || 'Gagal memuat grup.', false);
+                container.style.display = 'none';
+                return;
+            }
+            container.innerHTML = '';
+            if (res.groups.length === 0) {
+                const emptyDiv = document.createElement('div');
+                emptyDiv.style.cssText = 'color: var(--text-muted); font-size: 0.85rem;';
+                emptyDiv.textContent = 'Tidak ada grup ditemukan.';
+                container.appendChild(emptyDiv);
+            } else {
+                res.groups.forEach(g => {
+                    const row = document.createElement('div');
+                    row.style.cssText = 'display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.05);';
+
+                    const info = document.createElement('div');
+                    info.style.cssText = 'overflow: hidden; padding-right: 8px;';
+
+                    const title = document.createElement('div');
+                    title.style.cssText = 'font-weight: 600; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;';
+                    title.textContent = g.name || 'Grup Tanpa Nama';
+
+                    const code = document.createElement('code');
+                    code.style.cssText = 'font-size: 0.75rem; color: var(--text-muted);';
+                    code.textContent = g.id || '';
+
+                    info.appendChild(title);
+                    info.appendChild(code);
+
+                    const copyBtn = document.createElement('button');
+                    copyBtn.type = 'button';
+                    copyBtn.className = 'btn btn-sm btn-secondary';
+                    copyBtn.innerHTML = '<i class="fas fa-copy"></i>';
+                    copyBtn.addEventListener('click', () => {
+                        navigator.clipboard.writeText(g.id || '');
+                        setWaLocalFeedback('ID Grup disalin: ' + (g.id || ''), true);
+                    });
+
+                    row.appendChild(info);
+                    row.appendChild(copyBtn);
+                    container.appendChild(row);
+                });
+            }
+            container.style.display = 'block';
+            setWaLocalFeedback(`Ditemukan ${res.groups.length} grup WhatsApp.`, true);
+        })
+        .catch(err => setWaLocalFeedback('Error: ' + err.message, false))
+        .finally(() => { btn.disabled = false; });
+}
+
 // Run on load
 document.addEventListener('DOMContentLoaded', toggleWaSettings);
 </script>

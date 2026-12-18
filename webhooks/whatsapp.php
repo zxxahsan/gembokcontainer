@@ -23,8 +23,12 @@ try {
     
     logActivity('WHATSAPP_WEBHOOK', "Received webhook");
     
-    // Validate signature if configured
-    if (!empty(WHATSAPP_TOKEN)) {
+    // Validate signature if configured (allow internal local Baileys service on loopback)
+    $isLocalLoopback = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)
+        && ($_SERVER['HTTP_X_LOCAL_WA_SERVICE'] ?? '') === '1'
+        && in_array(getSetting('WA_GATEWAY', ''), ['local', 'baileys'], true);
+
+    if (!$isLocalLoopback && defined('WHATSAPP_TOKEN') && !empty(WHATSAPP_TOKEN)) {
         $webhookToken = $_SERVER['HTTP_X_WHATSAPP_TOKEN'] ?? '';
         
         if (!hash_equals(WHATSAPP_TOKEN, $webhookToken)) {

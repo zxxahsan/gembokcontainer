@@ -1,0 +1,5 @@
+.git
+wa-service/node_modules
+wa-service/session
+logs/*.log
+uploads/

@@ -98,6 +98,53 @@ function getUniversalWaVariables($customer, $invoice = null) {
 }
 
 /**
+ * Local Node.js Baileys WhatsApp Service URL
+ */
+function getLocalWaServiceUrl() {
+    $envUrl = getenv('WA_SERVICE_URL');
+    if (!empty($envUrl)) {
+        return rtrim($envUrl, '/');
+    }
+    $dbUrl = getWhatsAppSetting('wa_local_url');
+    if (!empty($dbUrl)) {
+        return rtrim($dbUrl, '/');
+    }
+    return 'http://127.0.0.1:3000';
+}
+
+/**
+ * Local Baileys WhatsApp Sender (Tanpa Gateway Eksternal)
+ */
+function sendLocalBaileysWhatsApp($phone, $message) {
+    $url = getLocalWaServiceUrl() . '/send-message';
+    $data = ['number' => $phone, 'message' => $message];
+
+    $ch = curl_init($url);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_POST, true);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json', 'Accept: application/json']);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 20);
+
+    $response = curl_exec($ch);
+    $curlErr = curl_error($ch);
+    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($response === false || !empty($curlErr)) {
+        return ['success' => false, 'message' => 'Service WhatsApp Lokal tidak merespons: ' . $curlErr];
+    }
+
+    $decoded = json_decode($response, true);
+    if (($httpCode === 200 || $httpCode === 201) && !empty($decoded['success'])) {
+        return ['success' => true, 'data' => $decoded];
+    }
+
+    $errMsg = $decoded['message'] ?? ('Local WA Service Failed (HTTP ' . $httpCode . ')');
+    return ['success' => false, 'message' => $errMsg, 'raw' => $response];
+}
+
+/**
  * Custom Node.js WhatsApp Sender
  */
 function sendCustomNodeWhatsApp($phone, $message) {
@@ -231,16 +278,23 @@ function sendMpwaWhatsApp($phone, $message) {
 function sendWhatsAppMessage($phone, $message) {
     if (empty($phone) || empty($message)) return ['success' => false, 'message' => 'Empty payload'];
 
-    // Clean phone number format for standard consumption
-    $phone = preg_replace('/[^0-9]/', '', $phone);
-    if (substr($phone, 0, 1) === '0') {
-        $phone = '62' . substr($phone, 1);
+    $phone = trim((string)$phone);
+    // Preserve full WhatsApp JIDs (e.g. group @g.us or @s.whatsapp.net or @lid)
+    if (!preg_match('/@(g\.us|s\.whatsapp\.net|lid)$/i', $phone)) {
+        // Clean phone number format for standard consumption
+        $phone = preg_replace('/[^0-9]/', '', $phone);
+        if (substr($phone, 0, 1) === '0') {
+            $phone = '62' . substr($phone, 1);
+        }
     }
     
     $gateway = getWhatsAppSetting('WA_GATEWAY');
     if (empty($gateway)) $gateway = 'fonnte'; // Default fallback
     
     switch ($gateway) {
+        case 'local':
+        case 'baileys':
+            return sendLocalBaileysWhatsApp($phone, $message);
         case 'fonnte':
             return sendFonnteWhatsApp($phone, $message);
         case 'wablas':

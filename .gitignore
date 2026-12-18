@@ -19,3 +19,7 @@ Thumbs.db
 # Temporary migration files
 migrate_olt_tables.php
 migrate_olt.php
+
+# Local WhatsApp Service (Baileys)
+wa-service/node_modules/
+wa-service/session/
