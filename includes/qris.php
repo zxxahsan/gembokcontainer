@@ -14,6 +14,9 @@ function getQrisConfig() {
         $instructions = 'Scan QRIS di atas menggunakan GoPay, DANA, OVO, ShopeePay, LinkAja, atau Mobile Banking, lalu upload bukti pembayaran.';
     }
 
+    $uniqueMin = max(1, (int)getSetting('QRIS_UNIQUE_MIN', '1'));
+    $uniqueMax = max($uniqueMin, (int)getSetting('QRIS_UNIQUE_MAX', '150'));
+
     return [
         'merchant_name' => $merchantName,
         'payload' => trim((string)getSetting('QRIS_PAYLOAD', '')),
@@ -21,7 +24,10 @@ function getQrisConfig() {
         'fee' => max(0, (int)getSetting('QRIS_FEE', '0')),
         'instructions' => $instructions,
         'enable_customer' => getSetting('ENABLE_QRIS_CUSTOMER', '0') === '1',
-        'enable_sales' => getSetting('ENABLE_QRIS_SALES', '0') === '1'
+        'enable_sales' => getSetting('ENABLE_QRIS_SALES', '0') === '1',
+        'unique_enabled' => getSetting('QRIS_UNIQUE_ENABLED', '1') === '1',
+        'unique_min' => $uniqueMin,
+        'unique_max' => $uniqueMax
     ];
 }
 
@@ -135,4 +141,112 @@ function generateDynamicQris($staticQris, $amount) {
 
     $bodyWithCrcPrefix = $body . '6304';
     return $bodyWithCrcPrefix . calculateQrisCrc16($bodyWithCrcPrefix);
+}
+
+/**
+ * Get or deterministically assign a static unique QRIS deduction code per customer
+ * Only affects QRIS checkout amount; invoice & WhatsApp amount remain unchanged.
+ */
+function getOrAssignCustomerQrisUniqueCode($customerId) {
+    $customerId = (int)$customerId;
+    if ($customerId <= 0) {
+        return 0;
+    }
+
+    $cfg = getQrisConfig();
+    if (!$cfg['unique_enabled']) {
+        return 0;
+    }
+
+    $min = $cfg['unique_min'];
+    $max = $cfg['unique_max'];
+
+    try {
+        $customer = fetchOne("SELECT id, package_id, qris_unique_code FROM customers WHERE id = ?", [$customerId]);
+    } catch (Exception $e) {
+        return (($customerId - 1) % ($max - $min + 1)) + $min;
+    }
+
+    if (!$customer) {
+        return 0;
+    }
+
+    if (!empty($customer['qris_unique_code']) && (int)$customer['qris_unique_code'] > 0) {
+        return (int)$customer['qris_unique_code'];
+    }
+
+    $usedMap = [];
+    try {
+        $pkg = !empty($customer['package_id'])
+            ? fetchOne("SELECT price FROM packages WHERE id = ?", [$customer['package_id']])
+            : null;
+
+        if ($pkg && isset($pkg['price'])) {
+            $rows = fetchAll(
+                "SELECT DISTINCT c.qris_unique_code
+                 FROM customers c
+                 INNER JOIN packages p ON c.package_id = p.id
+                 WHERE c.id != ? AND p.price = ? AND c.qris_unique_code IS NOT NULL AND c.qris_unique_code BETWEEN ? AND ?",
+                [$customerId, $pkg['price'], $min, $max]
+            );
+        } else {
+            $rows = fetchAll(
+                "SELECT DISTINCT qris_unique_code
+                 FROM customers
+                 WHERE id != ? AND qris_unique_code IS NOT NULL AND qris_unique_code BETWEEN ? AND ?",
+                [$customerId, $min, $max]
+            );
+        }
+
+        foreach ($rows as $row) {
+            $usedMap[(int)$row['qris_unique_code']] = true;
+        }
+    } catch (Exception $e) {
+        // Ignore query error and use sequential fallback
+    }
+
+    $assigned = 0;
+    for ($code = $min; $code <= $max; $code++) {
+        if (!isset($usedMap[$code])) {
+            $assigned = $code;
+            break;
+        }
+    }
+
+    if ($assigned === 0) {
+        $assigned = (($customerId - 1) % ($max - $min + 1)) + $min;
+    }
+
+    try {
+        update('customers', ['qris_unique_code' => $assigned], 'id = ?', [$customerId]);
+    } catch (Exception $e) {
+        // Keep computed code even if write fails
+    }
+
+    return $assigned;
+}
+
+/**
+ * Calculate QRIS payment breakdown (base invoice amount + fee - customer static unique code)
+ */
+function calculateCustomerQrisTotal($invoiceAmount, $customerId) {
+    $cfg = getQrisConfig();
+    $base = (int)round((float)$invoiceAmount);
+    $fee = $cfg['fee'];
+    $gross = $base + $fee;
+
+    $uniqueDiscount = ($cfg['unique_enabled'] && $customerId > 0)
+        ? getOrAssignCustomerQrisUniqueCode($customerId)
+        : 0;
+
+    if ($uniqueDiscount >= $gross) {
+        $uniqueDiscount = 0;
+    }
+
+    return [
+        'base_amount' => $base,
+        'fee' => $fee,
+        'unique_discount' => $uniqueDiscount,
+        'total_amount' => max(1, $gross - $uniqueDiscount)
+    ];
 }

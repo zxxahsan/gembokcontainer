@@ -40,7 +40,9 @@ $qrisEnabled = $qrisConfig['enable_customer'] && isQrisConfigured();
 $manualEnabled = getSetting('ENABLE_MANUAL_CUSTOMER', '1') === '1';
 $bankInfo = getSetting('MANUAL_PAYMENT_INFO', '');
 $defaultGateway = 'tripay';
-$qrisTotalAmount = (float)$invoice['amount'] + $qrisConfig['fee'];
+$qrisCalc = $qrisEnabled ? calculateCustomerQrisTotal($invoice['amount'], (int)$invoice['customer_id']) : ['base_amount' => (int)$invoice['amount'], 'fee' => 0, 'unique_discount' => 0, 'total_amount' => (int)$invoice['amount']];
+$qrisTotalAmount = $qrisCalc['total_amount'];
+$qrisUniqueDiscount = $qrisCalc['unique_discount'];
 $qrisDynamicPayload = $qrisConfig['payload'] !== '' ? generateDynamicQris($qrisConfig['payload'], $qrisTotalAmount) : '';
 
 require_once '../includes/payment.php';
@@ -96,7 +98,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $msg = "🏦 *Konfirmasi Pembayaran {$methodLabel}*\n\n";
                             $msg .= "Pelanggan: {$invoice['customer_name']}\n";
                             $msg .= "Invoice: {$invoice['invoice_number']}\n";
-                            $msg .= "Nominal: " . formatCurrency($paymentType === 'qris' ? $qrisTotalAmount : $invoice['amount']) . "\n\n";
+                            if ($paymentType === 'qris') {
+                                $msg .= "Tagihan Paket: " . formatCurrency($invoice['amount']) . "\n";
+                                if ($qrisUniqueDiscount > 0) {
+                                    $msg .= "Kode Unik QRIS: -" . formatCurrency($qrisUniqueDiscount) . "\n";
+                                }
+                                $msg .= "Nominal Bayar QRIS: " . formatCurrency($qrisTotalAmount) . "\n\n";
+                            } else {
+                                $msg .= "Nominal: " . formatCurrency($invoice['amount']) . "\n\n";
+                            }
                             $msg .= "Bukti pembayaran telah diupload. Silakan cek dashboard admin untuk proses Approve.";
                             sendWhatsAppMessage($adminWa, $msg);
                         }
@@ -273,9 +283,30 @@ ob_start();
                                 <?php endif; ?>
                             </div>
 
-                            <div style="margin-bottom: 10px;">
-                                <div style="font-size: 0.85rem; color: var(--text-secondary);">Total Pembayaran<?php echo $qrisConfig['fee'] > 0 ? ' (termasuk biaya admin ' . formatCurrency($qrisConfig['fee']) . ')' : ''; ?>:</div>
-                                <div style="font-size: 1.4rem; font-weight: 800; color: var(--neon-cyan);"><?php echo formatCurrency($qrisTotalAmount); ?></div>
+                            <div style="margin-bottom: 12px;">
+                                <div style="max-width: 340px; margin: 0 auto 10px auto; background: rgba(0,0,0,0.22); border-radius: 10px; padding: 10px 14px; font-size: 0.85rem; text-align: left;">
+                                    <div style="display: flex; justify-content: space-between; color: var(--text-secondary);">
+                                        <span>Tagihan Paket:</span>
+                                        <span><?php echo formatCurrency($invoice['amount']); ?></span>
+                                    </div>
+                                    <?php if ($qrisConfig['fee'] > 0): ?>
+                                    <div style="display: flex; justify-content: space-between; color: var(--text-secondary); margin-top: 4px;">
+                                        <span>Biaya Admin QRIS:</span>
+                                        <span>+ <?php echo formatCurrency($qrisConfig['fee']); ?></span>
+                                    </div>
+                                    <?php endif; ?>
+                                    <?php if ($qrisUniqueDiscount > 0): ?>
+                                    <div style="display: flex; justify-content: space-between; color: var(--neon-green); margin-top: 4px;">
+                                        <span>Kode Unik QRIS (Statis):</span>
+                                        <span>- <?php echo formatCurrency($qrisUniqueDiscount); ?></span>
+                                    </div>
+                                    <?php endif; ?>
+                                </div>
+                                <div style="font-size: 0.85rem; color: var(--text-secondary);">Total Scan / Bayar QRIS:</div>
+                                <div style="font-size: 1.5rem; font-weight: 800; color: var(--neon-cyan);"><?php echo formatCurrency($qrisTotalAmount); ?></div>
+                                <?php if ($qrisUniqueDiscount > 0 && $qrisDynamicPayload === ''): ?>
+                                    <small style="color: var(--neon-green); display: block; margin-top: 4px;">Masukkan tepat nominal <strong><?php echo formatCurrency($qrisTotalAmount); ?></strong> saat scan QRIS.</small>
+                                <?php endif; ?>
                             </div>
 
                             <p style="color: var(--text-secondary); font-size: 0.85rem; margin: 0;">

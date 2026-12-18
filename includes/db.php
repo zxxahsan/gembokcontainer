@@ -61,7 +61,8 @@ function getDB() {
                     'usage_last_tx' => "BIGINT DEFAULT 0",
                     'usage_last_reset' => "DATE DEFAULT NULL",
                     'router_id' => "INT DEFAULT 0",
-                    'status' => "VARCHAR(20) DEFAULT 'active'"
+                    'status' => "VARCHAR(20) DEFAULT 'active'",
+                    'qris_unique_code' => "INT DEFAULT NULL"
                 ];
                 foreach ($customerCols as $col => $def) {
                     try {

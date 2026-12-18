@@ -24,15 +24,16 @@ $invoiceId = isset($_GET['invoice_id']) ? (int)$_GET['invoice_id'] : 0;
 if ($invoiceId > 0) {
     if (isCustomerLoggedIn() && !isAdminLoggedIn()) {
         $cust = getCurrentCustomer();
-        $inv = fetchOne("SELECT amount FROM invoices WHERE id = ? AND customer_id = ?", [$invoiceId, $cust['id']]);
+        $inv = fetchOne("SELECT amount, customer_id FROM invoices WHERE id = ? AND customer_id = ?", [$invoiceId, $cust['id']]);
     } else {
-        $inv = fetchOne("SELECT amount FROM invoices WHERE id = ?", [$invoiceId]);
+        $inv = fetchOne("SELECT amount, customer_id FROM invoices WHERE id = ?", [$invoiceId]);
     }
     if (!$inv) {
         http_response_code(404);
         exit('Invoice not found');
     }
-    $amount = (float)$inv['amount'] + $cfg['fee'];
+    $qrisCalc = calculateCustomerQrisTotal($inv['amount'], (int)$inv['customer_id']);
+    $amount = $qrisCalc['total_amount'];
 } elseif (isset($_GET['amount'])) {
     $rawAmount = (float)$_GET['amount'];
     if ($rawAmount > 0) {

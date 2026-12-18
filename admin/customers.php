@@ -7,6 +7,7 @@ require_once '../includes/auth.php';
 requireAdminLogin();
 require_once '../includes/olt_zte_c320.php';
 require_once '../includes/mikrotik_api.php';
+require_once '../includes/qris.php';
 
 ob_start();
 
@@ -132,6 +133,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 
                 $id = insert('customers', $data);
                 if ($id) {
+                    getOrAssignCustomerQrisUniqueCode($id);
                     // Sync to Map (onu_locations) if checkbox checked and coordinates present
                     if (isset($_POST['sync_map']) && !empty($data['lat']) && !empty($data['lng'])) {
                         $lookupSn = !empty($data['onu_sn']) ? $data['onu_sn'] : $data['phone'];
@@ -194,6 +196,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 
                 if (!empty($pppoePassword)) {
                     $data['pppoe_password'] = $pppoePassword;
+                }
+                if (isset($_POST['qris_unique_code'])) {
+                    $rawUnique = trim((string)$_POST['qris_unique_code']);
+                    $data['qris_unique_code'] = ($rawUnique === '' || (int)$rawUnique <= 0) ? null : (int)$rawUnique;
                 }
 
                 if (update('customers', $data, 'id = ?', [$id])) {
@@ -810,6 +816,9 @@ $stat_pending_acs = fetchOne("SELECT COUNT(*) as count FROM task_queue WHERE tas
                                 <div style="font-weight: 500;"><?php echo htmlspecialchars($customer['package_name'] ?: 'N/A'); ?></div>
                                 <div style="font-size: 0.8rem; color: var(--text-muted);">
                                     Isolir Tgl <?php echo $customer['isolation_date'] ?: 20; ?>
+                                    <?php if (!empty($customer['qris_unique_code'])): ?>
+                                        <span style="display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 6px; background: rgba(0,255,136,0.12); color: var(--neon-green); font-size: 0.72rem;" title="Potongan Kode Unik Khusus QRIS">QRIS -Rp <?php echo (int)$customer['qris_unique_code']; ?></span>
+                                    <?php endif; ?>
                                 </div>
                             </td>
                             <td data-label="Router">
@@ -953,6 +962,12 @@ $stat_pending_acs = fetchOne("SELECT COUNT(*) as count FROM task_queue WHERE tas
                 <div class="form-group">
                     <label class="form-label">Tanggal Isolir (1-28)</label>
                     <input type="number" name="isolation_date" id="edit_isolation_date" class="form-control" min="1" max="28" required>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Kode Unik QRIS (Potongan Rp)</label>
+                    <input type="number" name="qris_unique_code" id="edit_qris_unique_code" class="form-control" min="0" placeholder="Otomatis jika kosong">
+                    <small style="color: var(--text-muted);">Potongan khusus saat pelanggan bayar via QRIS (tagihan WA tetap sesuai paket).</small>
                 </div>
                 
                 <div class="form-group">
@@ -1347,6 +1362,7 @@ function editCustomer(customer) {
     document.getElementById('edit_package_id').value = customer.package_id;
     document.getElementById('edit_router_id').value = customer.router_id || 0;
     document.getElementById('edit_isolation_date').value = customer.isolation_date || 20;
+    document.getElementById('edit_qris_unique_code').value = customer.qris_unique_code || '';
     document.getElementById('edit_address').value = customer.address || '';
     document.getElementById('edit_olt_id').value = customer.olt_id || 0;
     document.getElementById('edit_onu_sn').value = customer.onu_sn || '';

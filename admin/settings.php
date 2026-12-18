@@ -148,6 +148,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'QRIS_FEE' => (string)max(0, (int)($_POST['qris_fee'] ?? 0)),
                     'QRIS_INSTRUCTIONS' => trim((string)($_POST['qris_instructions'] ?? '')),
                     'QRIS_IMAGE' => $qrisImagePath,
+                    'QRIS_UNIQUE_ENABLED' => isset($_POST['qris_unique_enabled']) ? '1' : '0',
+                    'QRIS_UNIQUE_MIN' => (string)max(1, (int)($_POST['qris_unique_min'] ?? 1)),
+                    'QRIS_UNIQUE_MAX' => (string)max(max(1, (int)($_POST['qris_unique_min'] ?? 1)), (int)($_POST['qris_unique_max'] ?? 150)),
                     // Payment Toggles
                     'ENABLE_TRIPAY_CUSTOMER' => isset($_POST['enable_tripay_customer']) ? '1' : '0',
                     'ENABLE_QRIS_CUSTOMER' => isset($_POST['enable_qris_customer']) ? '1' : '0',
@@ -503,6 +506,26 @@ ob_start();
             <div class="settings-item">
                 <label class="form-label">Instruksi Pembayaran QRIS</label>
                 <textarea name="qris_instructions" class="form-control" rows="3" placeholder="Scan QRIS di atas menggunakan GoPay, DANA, OVO, ShopeePay, atau Mobile Banking, lalu upload bukti pembayaran."><?php echo htmlspecialchars($settings['QRIS_INSTRUCTIONS'] ?? ''); ?></textarea>
+            </div>
+
+            <div class="settings-item full-width" style="background: rgba(0, 245, 255, 0.04); padding: 16px; border-radius: 10px; border: 1px solid rgba(0, 245, 255, 0.15);">
+                <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; color: var(--neon-cyan); margin-bottom: 10px;">
+                    <input type="checkbox" name="qris_unique_enabled" value="1" <?php echo (getSetting('QRIS_UNIQUE_ENABLED', '1') === '1') ? 'checked' : ''; ?>>
+                    Aktifkan Kode Unik Pembayaran Khusus QRIS (Potongan Statis per Pelanggan)
+                </label>
+                <small style="color: var(--text-secondary); display: block; margin-bottom: 12px;">
+                    Contoh: Tagihan paket <strong>Rp 170.000</strong> menjadi <strong>Rp 169.999</strong> saat bayar via QRIS agar mutasi mudah dibedakan. <strong>Tagihan di invoice &amp; notifikasi WhatsApp tetap Rp 170.000.</strong>
+                </small>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 15px;">
+                    <div>
+                        <label class="form-label">Pengurangan Minimal (Rp)</label>
+                        <input type="number" name="qris_unique_min" min="1" class="form-control" value="<?php echo htmlspecialchars(getSetting('QRIS_UNIQUE_MIN', '1')); ?>">
+                    </div>
+                    <div>
+                        <label class="form-label">Pengurangan Maksimal (Rp)</label>
+                        <input type="number" name="qris_unique_max" min="1" class="form-control" value="<?php echo htmlspecialchars(getSetting('QRIS_UNIQUE_MAX', '150')); ?>">
+                    </div>
+                </div>
             </div>
         </div>
 
