@@ -10,13 +10,17 @@ echo "[START] Menjalankan Gembok Daemon Loop untuk Cronjobs..."
 php /var/www/html/cron/daemon.php &
 
 # Jalankan service WhatsApp Lokal (Baileys) di background dengan auto-restart
-echo "[START] Menjalankan Service WhatsApp Lokal (Baileys)..."
-(
-    while true; do
-        su -s /bin/bash www-data -c "node /var/www/html/wa-service/server.js" >> /var/www/html/logs/wa_service.log 2>&1 || true
-        sleep 3
-    done
-) &
+if command -v node >/dev/null 2>&1 && [ -d /var/www/html/wa-service/node_modules ]; then
+    echo "[START] Menjalankan Service WhatsApp Lokal (Baileys) di port 3005..."
+    (
+        while true; do
+            su -s /bin/bash www-data -c "node /var/www/html/wa-service/server.js" >> /var/www/html/logs/wa_service.log 2>&1 || true
+            sleep 3
+        done
+    ) &
+else
+    echo "[WARN] Node.js atau wa-service/node_modules belum terpasang. Service WA Lokal dilewati."
+fi
 
 # Jalankan Apache2 di foreground agar container tetap hidup
 echo "[START] Menjalankan Apache2 Webserver..."

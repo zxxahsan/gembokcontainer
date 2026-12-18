@@ -15,7 +15,7 @@ import makeWASocket, {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = parseInt(process.env.WA_SERVICE_PORT || '3000', 10);
+const PORT = parseInt(process.env.WA_SERVICE_PORT || '3005', 10);
 const HOST = process.env.WA_SERVICE_HOST || '127.0.0.1';
 const SESSION_DIR = process.env.WA_SESSION_DIR || path.join(__dirname, 'session');
 const WEBHOOK_URL = process.env.WA_WEBHOOK_URL || 'http://127.0.0.1/webhooks/whatsapp.php';

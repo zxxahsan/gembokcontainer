@@ -3,7 +3,7 @@ title GEMBOK WHATSAPP LOKAL (BAILEYS)
 echo ========================================================
 echo SERVICE WHATSAPP LOKAL GEMBOK - JANGAN TUTUP JENDELA INI
 echo ========================================================
-echo Memulai service WhatsApp lokal pada http://127.0.0.1:3000
+echo Memulai service WhatsApp lokal pada http://127.0.0.1:3005
 echo Tekan CTRL+C untuk menghentikan.
 echo.
 

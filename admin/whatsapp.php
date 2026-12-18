@@ -241,8 +241,8 @@ $typeNames = [
 
                 <div class="form-group" style="margin-top: 14px; margin-bottom: 0;">
                     <label class="form-label" style="font-size: 0.85rem;">URL Service WhatsApp Lokal (Opsional / Default Internal Container)</label>
-                    <input type="text" name="wa_local_url" class="form-control" value="<?php echo htmlspecialchars($settings['wa_local_url'] ?? ''); ?>" placeholder="http://127.0.0.1:3000">
-                    <small style="color: var(--text-muted); display: block; margin-top: 4px;">Kosongkan untuk memakai engine Baileys bawaan container di <code>http://127.0.0.1:3000</code>. Bot juga otomatis menerima perintah masuk seperti <code>/help</code>, <code>/menu</code>, <code>/check_status</code>.</small>
+                    <input type="text" name="wa_local_url" class="form-control" value="<?php echo htmlspecialchars($settings['wa_local_url'] ?? ''); ?>" placeholder="http://127.0.0.1:3005">
+                    <small style="color: var(--text-muted); display: block; margin-top: 4px;">Kosongkan untuk memakai engine Baileys bawaan container di <code>http://127.0.0.1:3005</code> (terpisah dari port GenieACS 3000). Bot juga otomatis menerima perintah masuk seperti <code>/help</code>, <code>/menu</code>, <code>/check_status</code>.</small>
                 </div>
             </div>
             
