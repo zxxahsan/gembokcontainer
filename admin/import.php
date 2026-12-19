@@ -104,7 +104,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             
             // Map columns - expected order: Nama, No HP, PPPoE Username, Paket, Status, Tgl Isolir, Alamat, Latitude, Longitude
             $name = trim($data[0] ?? '');
-            $phone = trim($data[1] ?? '');
+            $phone = normalizePhoneLocal($data[1] ?? '');
             $pppoeUsername = trim($data[2] ?? '');
             $packageName = trim($data[3] ?? '');
             $statusText = trim($data[4] ?? 'Aktif');

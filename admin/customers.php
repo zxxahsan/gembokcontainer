@@ -113,7 +113,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $data = [
                     'name' => sanitize($_POST['name']),
-                    'phone' => sanitize($_POST['phone']),
+                    'phone' => normalizePhoneLocal($_POST['phone'] ?? ''),
                     'pppoe_username' => $pppoeUsername,
                     'pppoe_password' => $pppoePassword,
                     'package_id' => (int)$_POST['package_id'],
@@ -179,7 +179,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $data = [
                     'name' => sanitize($_POST['name']),
-                    'phone' => sanitize($_POST['phone']),
+                    'phone' => normalizePhoneLocal($_POST['phone'] ?? ''),
                     'package_id' => (int)$_POST['package_id'],
                     'router_id' => (int)($_POST['router_id'] ?? 0),
                     'isolation_date' => (int)$_POST['isolation_date'],
@@ -333,6 +333,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } else {
                     setFlash('error', "Gagal memuat data pelanggan untuk sinkronisasi.");
                 }
+                break;
+
+            case 'normalize_phones':
+                $rows = fetchAll("SELECT id, phone FROM customers WHERE phone IS NOT NULL AND phone != ''");
+                $updatedCount = 0;
+                if (is_array($rows)) {
+                    foreach ($rows as $row) {
+                        $normalized = normalizePhoneLocal($row['phone']);
+                        if ($normalized !== '' && $normalized !== $row['phone']) {
+                            if (update('customers', ['phone' => $normalized], 'id = ?', [$row['id']])) {
+                                $updatedCount++;
+                            }
+                        }
+                    }
+                }
+                setFlash('success', "Berhasil merapikan {$updatedCount} nomor HP pelanggan ke format 08xxx.");
                 break;
         }
         redirect('customers.php');
@@ -553,7 +569,8 @@ $stat_pending_acs = fetchOne("SELECT COUNT(*) as count FROM task_queue WHERE tas
                 
                 <div class="form-group">
                     <label class="form-label">Nomor HP (WhatsApp)</label>
-                    <input type="text" name="phone" class="form-control" required placeholder="08xxxxxxxxxx">
+                    <input type="text" name="phone" id="add_phone" class="form-control" required placeholder="08xxxxxxxxxx">
+                    <small style="color: var(--text-muted);">Otomatis konversi format +62 / tanda hubung (-) menjadi 08xxx</small>
                 </div>
                 
                 <div class="form-group">
@@ -758,6 +775,22 @@ $stat_pending_acs = fetchOne("SELECT COUNT(*) as count FROM task_queue WHERE tas
                     <i class="fas fa-sync"></i> Sync MikroTik
                 </button>
             </form>
+            <?php
+                $unformattedPhoneCount = 0;
+                try {
+                    $cntRow = fetchOne("SELECT COUNT(*) as total FROM customers WHERE phone LIKE '%+%' OR phone LIKE '%-%' OR phone LIKE '% %' OR phone LIKE '62%'");
+                    $unformattedPhoneCount = (int)($cntRow['total'] ?? 0);
+                } catch (Exception $e) {}
+                if ($unformattedPhoneCount > 0):
+            ?>
+            <form method="POST" style="margin:0;" onsubmit="return confirm('Rapikan <?php echo $unformattedPhoneCount; ?> nomor HP (+62 / tanda -) menjadi format 08xxx?')">
+                <input type="hidden" name="action" value="normalize_phones">
+                <input type="hidden" name="csrf_token" value="<?php echo generateCsrfToken(); ?>">
+                <button type="submit" class="btn btn-warning btn-sm" title="Konversi semua +62 dan hapus tanda - pada nomor HP pelanggan">
+                    <i class="fas fa-phone-alt"></i> Rapikan No. HP (<?php echo $unformattedPhoneCount; ?>)
+                </button>
+            </form>
+            <?php endif; ?>
             <form method="GET" style="margin:0; display:flex;">
                 <input type="text" name="search" class="form-control" placeholder="Cari nama, telepon, username..." value="<?php echo htmlspecialchars($search); ?>" style="width: 280px;">
                 <button type="submit" class="btn btn-primary btn-sm" style="margin-left: 5px; border-radius: 8px;"><i class="fas fa-search"></i> Cari</button>
@@ -1349,14 +1382,63 @@ async function magicSave(mode) {
     }
 
     // 2. Final Form Submit
+    const addPhoneEl = document.getElementById('add_phone');
+    if (addPhoneEl) addPhoneEl.value = normalizePhoneLocalJs(addPhoneEl.value);
+    const editPhoneEl = document.getElementById('edit_phone');
+    if (editPhoneEl) editPhoneEl.value = normalizePhoneLocalJs(editPhoneEl.value);
     const form = (mode === 'add') ? document.querySelector('#add-form-content form') : document.getElementById('editCustomerForm');
     if (form) form.submit();
 }
 
+function normalizePhoneLocalJs(val, liveTyping = false) {
+    let raw = String(val || '');
+    if (liveTyping) {
+        let cleaned = raw.replace(/[^\d+]/g, '').replace(/(?!^)\+/g, '');
+        if (cleaned.startsWith('+62') && cleaned.length > 3) {
+            return '0' + cleaned.slice(3);
+        }
+        if (cleaned.startsWith('628')) {
+            return '0' + cleaned.slice(2);
+        }
+        return cleaned;
+    }
+    let digits = raw.replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('62') && digits.length > 2) {
+        digits = '0' + digits.slice(2);
+    } else if (digits.startsWith('8') && digits.length >= 9) {
+        digits = '0' + digits;
+    }
+    return digits;
+}
+
+function attachPhoneAutoFormat(el) {
+    if (!el) return;
+    el.addEventListener('input', function() {
+        const cleaned = normalizePhoneLocalJs(this.value, true);
+        if (this.value !== cleaned) {
+            this.value = cleaned;
+        }
+    });
+    el.addEventListener('paste', function() {
+        setTimeout(() => {
+            this.value = normalizePhoneLocalJs(this.value, false);
+        }, 0);
+    });
+    el.addEventListener('blur', function() {
+        this.value = normalizePhoneLocalJs(this.value, false);
+    });
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    attachPhoneAutoFormat(document.getElementById('add_phone'));
+    attachPhoneAutoFormat(document.getElementById('edit_phone'));
+});
+
 function editCustomer(customer) {
     document.getElementById('edit_customer_id').value = customer.id;
     document.getElementById('edit_name').value = customer.name;
-    document.getElementById('edit_phone').value = customer.phone;
+    document.getElementById('edit_phone').value = normalizePhoneLocalJs(customer.phone);
     document.getElementById('edit_pppoe_username').value = customer.pppoe_username || '';
     document.getElementById('edit_pppoe_password').value = customer.pppoe_password || '';
     document.getElementById('edit_package_id').value = customer.package_id;

@@ -265,6 +265,24 @@ function sanitize($input)
     return htmlspecialchars(trim($input), ENT_QUOTES, 'UTF-8');
 }
 
+/**
+ * Normalize Indonesian phone number to local 08... digits-only format.
+ * Example: "+62 858-2478-7448" -> "085824787448"
+ */
+function normalizePhoneLocal($phone)
+{
+    $digits = preg_replace('/[^0-9]/', '', trim((string)$phone));
+    if ($digits === '') {
+        return '';
+    }
+    if (strpos($digits, '62') === 0 && strlen($digits) > 2) {
+        $digits = '0' . substr($digits, 2);
+    } elseif (strpos($digits, '8') === 0 && strlen($digits) >= 9) {
+        $digits = '0' . $digits;
+    }
+    return $digits;
+}
+
 // Validate email
 function isValidEmail($email)
 {
