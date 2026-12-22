@@ -352,6 +352,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 setFlash('success', "Berhasil merapikan {$updatedCount} nomor HP pelanggan ke format 08xxx.");
                 break;
+
+            case 'pull_mikrotik_secrets':
+                $secretsMap = mikrotikGetPppoeSecretsMap();
+                $allCusts = fetchAll("SELECT id, pppoe_username, pppoe_password, router_id FROM customers WHERE pppoe_username IS NOT NULL AND pppoe_username != ''");
+                $syncedCount = 0;
+                $notFoundCount = 0;
+                foreach ($allCusts ?: [] as $c) {
+                    $uname = trim((string)$c['pppoe_username']);
+                    $rId = (int)($c['router_id'] ?? 0);
+                    $mtPass = null;
+                    if (isset($secretsMap[$rId][$uname]) && $secretsMap[$rId][$uname] !== '') {
+                        $mtPass = $secretsMap[$rId][$uname];
+                    } elseif (isset($secretsMap['__any'][$uname]) && $secretsMap['__any'][$uname] !== '') {
+                        $mtPass = $secretsMap['__any'][$uname];
+                    }
+                    if ($mtPass !== null) {
+                        if ($mtPass !== (string)($c['pppoe_password'] ?? '')) {
+                            update('customers', ['pppoe_password' => $mtPass, 'updated_at' => date('Y-m-d H:i:s')], 'id = ?', [$c['id']]);
+                            $syncedCount++;
+                        }
+                    } else {
+                        $notFoundCount++;
+                    }
+                }
+                setFlash('success', "Sinkronisasi password secret dari MikroTik selesai: {$syncedCount} password diperbarui" . ($notFoundCount > 0 ? " ({$notFoundCount} username tidak ditemukan di MikroTik)." : "."));
+                break;
         }
         redirect('customers.php');
     }
@@ -780,6 +806,13 @@ $stat_pending_acs = fetchOne("SELECT COUNT(*) as count FROM task_queue WHERE tas
                 <input type="hidden" name="csrf_token" value="<?php echo generateCsrfToken(); ?>">
                 <button type="submit" class="btn btn-secondary btn-sm">
                     <i class="fas fa-sync"></i> Sync MikroTik
+                </button>
+            </form>
+            <form method="POST" style="margin:0;" onsubmit="return confirm('Tarik password PPPoE secret asli dari MikroTik ke database lokal?')">
+                <input type="hidden" name="action" value="pull_mikrotik_secrets">
+                <input type="hidden" name="csrf_token" value="<?php echo generateCsrfToken(); ?>">
+                <button type="submit" class="btn btn-secondary btn-sm" title="Ambil password PPPoE secret asli dari MikroTik ke database">
+                    <i class="fas fa-key"></i> Tarik Secret MikroTik
                 </button>
             </form>
             <?php

@@ -5,6 +5,7 @@
 
 require_once '../includes/auth.php';
 require_once '../includes/functions.php';
+require_once '../includes/mikrotik_api.php';
 require_once '../includes/xlsx.php';
 requireAdminLogin();
 
@@ -34,6 +35,7 @@ function buildCustomerExportRows() {
             c.phone,
             c.pppoe_username,
             c.pppoe_password,
+            c.router_id,
             c.package_id,
             p.name AS package_name,
             c.status,
@@ -59,6 +61,12 @@ function buildCustomerExportRows() {
         return $rows;
     }
 
+    // Ambil secret password live dari MikroTik agar password export selalu sesuai secret asli
+    $secretsMap = ['__any' => []];
+    try {
+        $secretsMap = mikrotikGetPppoeSecretsMap();
+    } catch (Throwable $e) {}
+
     foreach ($customers as $c) {
         $lat = isset($c['lat']) && $c['lat'] !== '' ? (string)$c['lat'] : '';
         $lng = isset($c['lng']) && $c['lng'] !== '' ? (string)$c['lng'] : '';
@@ -71,6 +79,18 @@ function buildCustomerExportRows() {
         $statusLabel = ($c['status'] ?? 'active') === 'active' ? 'Aktif' : 'Isolir';
         $billingStatus = (($c['latest_invoice_status'] ?? '') === 'paid') ? 'paid' : 'unpaid';
 
+        $uname = trim((string)($c['pppoe_username'] ?? ''));
+        $rId = (int)($c['router_id'] ?? 0);
+        $mtPass = null;
+        if ($uname !== '') {
+            if (isset($secretsMap[$rId][$uname]) && $secretsMap[$rId][$uname] !== '') {
+                $mtPass = $secretsMap[$rId][$uname];
+            } elseif (isset($secretsMap['__any'][$uname]) && $secretsMap['__any'][$uname] !== '') {
+                $mtPass = $secretsMap['__any'][$uname];
+            }
+        }
+        $exportPassword = ($mtPass !== null) ? $mtPass : (!empty($c['pppoe_password']) ? $c['pppoe_password'] : '12345678');
+
         $rows[] = [
             (string)($c['name'] ?? ''),
             (string)($c['identity_number'] ?? ''),
@@ -82,7 +102,7 @@ function buildCustomerExportRows() {
             (string)($c['address'] ?? ''),
             $titikMaps,
             (string)($c['onu_sn'] ?? ''),
-            (string)(!empty($c['pppoe_password']) ? $c['pppoe_password'] : '12345678'),
+            (string)$exportPassword,
             $billingStatus
         ];
     }

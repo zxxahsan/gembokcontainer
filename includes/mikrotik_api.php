@@ -483,9 +483,9 @@ function mikrotikSetProfile($username, $profile, $routerId = null)
     return true;
 }
 
-function mikrotikGetPppoeUsers()
+function mikrotikGetPppoeUsers($routerId = null)
 {
-    $socket = getMikrotikConnection();
+    $socket = getMikrotikConnection($routerId);
     if (!$socket) {
         return [];
     }
@@ -514,6 +514,48 @@ function mikrotikGetPppoeUsers()
     }
 
     return mikrotikParseUsers($allWords);
+}
+
+/**
+ * Fetch PPPoE secrets from all configured MikroTik routers keyed by [routerId][username] and ['__any'][username].
+ */
+function mikrotikGetPppoeSecretsMap()
+{
+    $map = ['__any' => []];
+    $routerIds = [0];
+
+    try {
+        $routers = getAllRouters();
+        if (is_array($routers)) {
+            foreach ($routers as $r) {
+                $rid = (int)($r['id'] ?? 0);
+                if ($rid > 0 && !in_array($rid, $routerIds, true)) {
+                    $routerIds[] = $rid;
+                }
+            }
+        }
+    } catch (Throwable $e) {}
+
+    foreach ($routerIds as $rid) {
+        $ridArg = $rid > 0 ? $rid : null;
+        $users = mikrotikGetPppoeUsers($ridArg);
+        if (!isset($map[$rid])) {
+            $map[$rid] = [];
+        }
+        foreach ($users as $u) {
+            $uname = trim((string)($u['name'] ?? ''));
+            if ($uname === '') {
+                continue;
+            }
+            $pass = (string)($u['password'] ?? '');
+            $map[$rid][$uname] = $pass;
+            if (!isset($map['__any'][$uname]) || $map['__any'][$uname] === '') {
+                $map['__any'][$uname] = $pass;
+            }
+        }
+    }
+
+    return $map;
 }
 
 function mikrotikParseUsers($response)
