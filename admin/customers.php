@@ -113,6 +113,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $data = [
                     'name' => sanitize($_POST['name']),
+                    'identity_number' => sanitize($_POST['identity_number'] ?? ''),
                     'phone' => normalizePhoneLocal($_POST['phone'] ?? ''),
                     'pppoe_username' => $pppoeUsername,
                     'pppoe_password' => $pppoePassword,
@@ -179,6 +180,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $data = [
                     'name' => sanitize($_POST['name']),
+                    'identity_number' => sanitize($_POST['identity_number'] ?? ''),
                     'phone' => normalizePhoneLocal($_POST['phone'] ?? ''),
                     'package_id' => (int)$_POST['package_id'],
                     'router_id' => (int)($_POST['router_id'] ?? 0),
@@ -572,6 +574,11 @@ $stat_pending_acs = fetchOne("SELECT COUNT(*) as count FROM task_queue WHERE tas
                     <input type="text" name="phone" id="add_phone" class="form-control" required placeholder="08xxxxxxxxxx">
                     <small style="color: var(--text-muted);">Otomatis konversi format +62 / tanda hubung (-) menjadi 08xxx</small>
                 </div>
+
+                <div class="form-group">
+                    <label class="form-label">Nomor Identitas / KTP (Opsional)</label>
+                    <input type="text" name="identity_number" class="form-control" placeholder="16 digit NIK / KTP">
+                </div>
                 
                 <div class="form-group">
                     <label class="form-label">Username PPPoE (MikroTik)</label>
@@ -791,6 +798,15 @@ $stat_pending_acs = fetchOne("SELECT COUNT(*) as count FROM task_queue WHERE tas
                 </button>
             </form>
             <?php endif; ?>
+            <a href="export.php?action=export_xlsx" class="btn btn-primary btn-sm" style="background: linear-gradient(135deg, #10b981, #059669);" title="Export semua pelanggan ke Excel (.xlsx) format Webill">
+                <i class="fas fa-file-excel"></i> Export (.xlsx)
+            </a>
+            <a href="export.php?action=export_csv" class="btn btn-secondary btn-sm" title="Export semua pelanggan ke CSV">
+                <i class="fas fa-file-csv"></i> Export CSV
+            </a>
+            <button type="button" class="btn btn-primary btn-sm" onclick="openImportModal()" title="Import pelanggan dari file Excel (.xlsx) / CSV">
+                <i class="fas fa-file-import"></i> Import
+            </button>
             <form method="GET" style="margin:0; display:flex;">
                 <input type="text" name="search" class="form-control" placeholder="Cari nama, telepon, username..." value="<?php echo htmlspecialchars($search); ?>" style="width: 280px;">
                 <button type="submit" class="btn btn-primary btn-sm" style="margin-left: 5px; border-radius: 8px;"><i class="fas fa-search"></i> Cari</button>
@@ -930,6 +946,47 @@ $stat_pending_acs = fetchOne("SELECT COUNT(*) as count FROM task_queue WHERE tas
     </div>
 </div>
         
+<!-- Import Customer Modal (Format Webill) -->
+<div id="importCustomerModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); z-index: 2050; align-items: center; justify-content: center;">
+    <div class="card" style="width: 560px; max-width: 92%; margin: 1.5rem; max-height: 90vh; overflow-y: auto;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+            <h3 style="margin: 0; color: var(--neon-cyan);">
+                <i class="fas fa-file-import"></i> Import Pelanggan (Format Webill)
+            </h3>
+            <button type="button" onclick="closeImportModal()" style="background: none; border: none; color: var(--text-secondary); cursor: pointer; font-size: 1.25rem;">&times;</button>
+        </div>
+
+        <p style="font-size: 0.88rem; color: var(--text-secondary); margin-bottom: 16px;">
+            Upload file <code>.xlsx</code>, <code>.xls</code>, atau <code>.csv</code> dengan format kolom Webill (<em>Nama, Nomor Identitas / KTP, No HP, PPPoE Username, Paket, Status, Tgl Isolir, Alamat, Titik Maps, ONU SN, Password, Status Tagihan</em>).
+        </p>
+
+        <form method="POST" action="import.php" enctype="multipart/form-data">
+            <input type="hidden" name="csrf_token" value="<?php echo generateCsrfToken(); ?>">
+            <div class="form-group">
+                <label class="form-label">Pilih File (.xlsx / .xls / .csv)</label>
+                <input type="file" name="importFile" class="form-control" accept=".xlsx,.xls,.csv" required>
+            </div>
+            <div class="form-group">
+                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 0.88rem; color: var(--text-secondary);">
+                    <input type="checkbox" name="update_existing" value="1" style="width: 16px; height: 16px;">
+                    <span>Update data jika <strong>PPPoE Username</strong> sudah ada</span>
+                </label>
+            </div>
+            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                <button type="submit" class="btn btn-primary" style="flex: 1; justify-content: center;">
+                    <i class="fas fa-upload"></i> Upload &amp; Import
+                </button>
+                <a href="export.php?action=download_template" class="btn btn-secondary" style="border-color: var(--neon-green); color: var(--neon-green);">
+                    <i class="fas fa-download"></i> Template (.xlsx)
+                </a>
+                <a href="export.php" class="btn btn-secondary">
+                    <i class="fas fa-cog"></i> Halaman Lengkap
+                </a>
+            </div>
+        </form>
+    </div>
+</div>
+
 <!-- Edit Customer Modal -->
 <div id="editCustomerModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); z-index: 2000; align-items: center; justify-content: center;">
     <div class="card" style="width: 800px; max-width: 90%; margin: 2rem; max-height: 90vh; overflow-y: auto;">
@@ -954,6 +1011,11 @@ $stat_pending_acs = fetchOne("SELECT COUNT(*) as count FROM task_queue WHERE tas
                 <div class="form-group">
                     <label class="form-label">Nomor HP (WhatsApp)</label>
                     <input type="text" name="phone" id="edit_phone" class="form-control" required placeholder="08xxxxxxxxxx">
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Nomor Identitas / KTP</label>
+                    <input type="text" name="identity_number" id="edit_identity_number" class="form-control" placeholder="16 digit NIK / KTP">
                 </div>
                 
                 <div class="form-group">
@@ -1438,6 +1500,7 @@ document.addEventListener('DOMContentLoaded', function() {
 function editCustomer(customer) {
     document.getElementById('edit_customer_id').value = customer.id;
     document.getElementById('edit_name').value = customer.name;
+    document.getElementById('edit_identity_number').value = customer.identity_number || '';
     document.getElementById('edit_phone').value = normalizePhoneLocalJs(customer.phone);
     document.getElementById('edit_pppoe_username').value = customer.pppoe_username || '';
     document.getElementById('edit_pppoe_password').value = customer.pppoe_password || '';
@@ -1470,6 +1533,14 @@ function editCustomer(customer) {
 
 function closeEditModal() {
     document.getElementById('editCustomerModal').style.display = 'none';
+}
+
+function openImportModal() {
+    document.getElementById('importCustomerModal').style.display = 'flex';
+}
+
+function closeImportModal() {
+    document.getElementById('importCustomerModal').style.display = 'none';
 }
 
 function loadOdpOptions() {

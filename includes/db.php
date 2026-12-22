@@ -48,6 +48,7 @@ function getDB() {
                 // Addition: OLT & ONU columns for customers (Robust version-independent schema hardening)
                 $pdo->exec("SET sql_mode=''"); // Ensure non-strict mode
                 $customerCols = [
+                    'identity_number' => "VARCHAR(50) DEFAULT NULL",
                     'pppoe_password' => "VARCHAR(50) DEFAULT NULL",
                     'olt_id' => "INT DEFAULT 0",
                     'onu_sn' => "VARCHAR(50) DEFAULT NULL",
