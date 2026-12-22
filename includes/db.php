@@ -96,6 +96,16 @@ function getDB() {
                     $pdo->exec("ALTER TABLE invoices ADD COLUMN payment_proof VARCHAR(255) DEFAULT NULL AFTER status");
                 } catch (\Exception $e) {}
 
+                // Add speed and is_public columns to packages (Webill template compatibility)
+                foreach ([
+                    'speed' => "VARCHAR(100) DEFAULT NULL",
+                    'is_public' => "TINYINT(1) DEFAULT 1"
+                ] as $pCol => $pDef) {
+                    try {
+                        $pdo->exec("ALTER TABLE packages ADD COLUMN $pCol $pDef");
+                    } catch (\Exception $e) {}
+                }
+
                 // Persistent Login (Remember Me) Table
                 try {
                     $pdo->exec("CREATE TABLE IF NOT EXISTS remember_tokens (
